@@ -2,6 +2,8 @@
 
 结果见 [代码索引工具对比](../index-tool-comparison.md)，原始命令、标准输出、错误输出和资源记录见 [results/competitors](../results/competitors/)。脚本从隔离的源码副本建库，不修改原仓库。
 
+Graphify 已登记为竞品，产品边界和统一横评指标见 [CodeIndex 与 Graphify 对比](../graphify-comparison.md)。Graphify 当前只完成公开资料对照，尚未纳入本目录的统一运行结果；在建立共同输入、解析器和查询适配器前，不将其公开基准与这里的性能结果合并排名。
+
 CPython、VS Code、LLVM 的重复测量复用这里的查询和覆盖适配器，结果见 [新项目横向对比](../heldout-comparison.md)，协议与阶段运行器见 [heldout](../heldout/README.md)。输入准备会核对 Git blob 与工作树字节，CodeIndex 覆盖审计同时报告目标文件中的定义及源码范围。
 
 ## 固定环境

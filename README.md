@@ -107,6 +107,7 @@ node bin/codeindex.js benchmark \
 - [0.3 性能迭代与内存受限实测](benchmarks/index-performance.md)
 - [CPython、VS Code、LLVM 新项目横向验证](benchmarks/heldout-comparison.md)
 - [OpenGrok、Zoekt、CodeGraphContext 固定输入实测](benchmarks/index-tool-comparison.md)
+- [CodeIndex 与 Graphify 对比](benchmarks/graphify-comparison.md)：Graphify 的产品边界、公开基准和可直接量化的横评指标。
 - [Linux 正式原生后端](benchmarks/linux-native.md)
 - [三分钟方案原型，116.84 秒](benchmarks/linux-fast-alternatives.md)
 - [Linux Tree-sitter 流式版本，1,930.66 秒](benchmarks/linux-streaming.md)
