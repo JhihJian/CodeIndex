@@ -1,0 +1,1078 @@
+{
+  "tool": "CodeIndex",
+  "repository": {
+    "repositoryId": "repo-bd9cf8796bf4f90863e3",
+    "snapshotId": "snapshot:repo-bd9cf8796bf4f90863e3:e1eb8d86352573524fd75005",
+    "status": "partial",
+    "stats": {
+      "files": 155,
+      "symbols": 2686,
+      "relations": 19056,
+      "sourceBytes": 5268104,
+      "changedFiles": 155,
+      "removedFiles": 0,
+      "reusedFiles": 0,
+      "parsedFiles": 112,
+      "partialFiles": 43,
+      "skipped": 1,
+      "nodes": 2872,
+      "nativeFiles": 0,
+      "nativeIndexedFiles": 0,
+      "workers": 4,
+      "nativeBuildMode": "none",
+      "nativeTaskMs": 28,
+      "relationsScope": "stored-sql-relations; native calls and references queried from cscope",
+      "stages": {
+        "scan": 152,
+        "source-and-files": 140,
+        "native-symbols": 1,
+        "parser-symbols": 520,
+        "relations": 0,
+        "indexes": 51,
+        "native-cross-references": 0,
+        "validation": 3
+      },
+      "buildMs": 867
+    },
+    "coverage": {
+      "sourceFiles": 155,
+      "parsedFiles": 112,
+      "unsupportedFiles": 43,
+      "partialFiles": 43,
+      "skippedFiles": 1,
+      "nativeCalls": false,
+      "semantics": "syntax-level symbols and cross-references; no compiler-level overload or pointer resolution"
+    }
+  },
+  "cases": [
+    {
+      "id": "call-agent-tool-to-client",
+      "sourceFound": true,
+      "source": {
+        "name": "pageindex.agent_tools._refetch_entry",
+        "path": "pageindex/agent_tools.py",
+        "line": 437
+      },
+      "expected": {
+        "path": "pageindex/client.py",
+        "name": "get_document"
+      },
+      "baseline": {
+        "query": "_refetch_entry",
+        "targetRank": null,
+        "evidenceCount": 2,
+        "contextBytes": 290
+      },
+      "relationQuery": {
+        "query": "What does _refetch_entry call?",
+        "mode": "callees",
+        "target": {
+          "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9yZWZldGNoX2VudHJ5IiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDQzNywwXQ",
+          "name": "pageindex.agent_tools._refetch_entry",
+          "path": "pageindex/agent_tools.py",
+          "line": 437
+        },
+        "targetRank": null,
+        "hit": true,
+        "evidenceCount": 2,
+        "contextBytes": 931,
+        "relations": [
+          {
+            "type": "calls",
+            "targetName": "client.get_document",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImdldF9kb2N1bWVudCIsIm1ldGhvZCIsInBhZ2VpbmRleC5jbGllbnQuUGFnZUluZGV4Q2xpZW50IiwxOTk4LDRd",
+              "name": "pageindex.client.PageIndexClient.get_document",
+              "path": "pageindex/client.py",
+              "line": 1998
+            }
+          }
+        ]
+      },
+      "directRelationHit": true,
+      "directRelations": [
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "get_document",
+            "qualifiedName": "pageindex.client.PageIndexClient.get_document",
+            "path": "pageindex/client.py",
+            "line": 1998
+          },
+          "line": 439
+        }
+      ],
+      "crossFile": true
+    },
+    {
+      "id": "call-document-list-to-client",
+      "sourceFound": true,
+      "source": {
+        "name": "pageindex.agent_tools._all_documents",
+        "path": "pageindex/agent_tools.py",
+        "line": 342
+      },
+      "expected": {
+        "path": "pageindex/client.py",
+        "name": "list_documents"
+      },
+      "baseline": {
+        "query": "_all_documents",
+        "targetRank": null,
+        "evidenceCount": 8,
+        "contextBytes": 6524
+      },
+      "relationQuery": {
+        "query": "What does _all_documents call?",
+        "mode": "callees",
+        "target": {
+          "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9hbGxfZG9jdW1lbnRzIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDM0MiwwXQ",
+          "name": "pageindex.agent_tools._all_documents",
+          "path": "pageindex/agent_tools.py",
+          "line": 342
+        },
+        "targetRank": null,
+        "hit": true,
+        "evidenceCount": 7,
+        "contextBytes": 7386,
+        "relations": [
+          {
+            "type": "calls",
+            "targetName": "client.list_documents",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImxpc3RfZG9jdW1lbnRzIiwibWV0aG9kIiwicGFnZWluZGV4LmNsaWVudC5QYWdlSW5kZXhDbGllbnQiLDIwNDEsNF0",
+              "name": "pageindex.client.PageIndexClient.list_documents",
+              "path": "pageindex/client.py",
+              "line": 2041
+            }
+          }
+        ]
+      },
+      "directRelationHit": true,
+      "directRelations": [
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "list_documents",
+            "qualifiedName": "pageindex.client.PageIndexClient.list_documents",
+            "path": "pageindex/client.py",
+            "line": 2041
+          },
+          "line": 352
+        }
+      ],
+      "crossFile": true
+    },
+    {
+      "id": "call-structure-tool-to-client",
+      "sourceFound": true,
+      "source": {
+        "name": "pageindex.agent_tools._get_document_structure",
+        "path": "pageindex/agent_tools.py",
+        "line": 910
+      },
+      "expected": {
+        "path": "pageindex/client.py",
+        "name": "get_tree"
+      },
+      "baseline": {
+        "query": "_get_document_structure",
+        "targetRank": null,
+        "evidenceCount": 8,
+        "contextBytes": 4524
+      },
+      "relationQuery": {
+        "query": "What does _get_document_structure call?",
+        "mode": "callees",
+        "target": {
+          "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9nZXRfZG9jdW1lbnRfc3RydWN0dXJlIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDkxMCwwXQ",
+          "name": "pageindex.agent_tools._get_document_structure",
+          "path": "pageindex/agent_tools.py",
+          "line": 910
+        },
+        "targetRank": null,
+        "hit": true,
+        "evidenceCount": 8,
+        "contextBytes": 9729,
+        "relations": [
+          {
+            "type": "calls",
+            "targetName": "_folder_unsupported",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9mb2xkZXJfdW5zdXBwb3J0ZWQiLCJmdW5jdGlvbiIsInBhZ2VpbmRleC5hZ2VudF90b29scyIsNTExLDBd",
+              "name": "pageindex.agent_tools._folder_unsupported",
+              "path": "pageindex/agent_tools.py",
+              "line": 511
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_resolve_document",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9yZXNvbHZlX2RvY3VtZW50IiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDQwMSwwXQ",
+              "name": "pageindex.agent_tools._resolve_document",
+              "path": "pageindex/agent_tools.py",
+              "line": 401
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_await_completion",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9hd2FpdF9jb21wbGV0aW9uIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDQ0NCwwXQ",
+              "name": "pageindex.agent_tools._await_completion",
+              "path": "pageindex/agent_tools.py",
+              "line": 444
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_not_ready_error",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9ub3RfcmVhZHlfZXJyb3IiLCJmdW5jdGlvbiIsInBhZ2VpbmRleC5hZ2VudF90b29scyIsNDY4LDBd",
+              "name": "pageindex.agent_tools._not_ready_error",
+              "path": "pageindex/agent_tools.py",
+              "line": 468
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "client.get_tree",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImdldF90cmVlIiwibWV0aG9kIiwicGFnZWluZGV4LmNsaWVudC5QYWdlSW5kZXhDbGllbnQiLDk3Myw0XQ",
+              "name": "pageindex.client.PageIndexClient.get_tree",
+              "path": "pageindex/client.py",
+              "line": 973
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_failure",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9mYWlsdXJlIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDMyNCwwXQ",
+              "name": "pageindex.agent_tools._failure",
+              "path": "pageindex/agent_tools.py",
+              "line": 324
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_failure",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9mYWlsdXJlIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDMyNCwwXQ",
+              "name": "pageindex.agent_tools._failure",
+              "path": "pageindex/agent_tools.py",
+              "line": 324
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_format_structure",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9mb3JtYXRfc3RydWN0dXJlIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDY1OCwwXQ",
+              "name": "pageindex.agent_tools._format_structure",
+              "path": "pageindex/agent_tools.py",
+              "line": 658
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_split_structure",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9zcGxpdF9zdHJ1Y3R1cmUiLCJmdW5jdGlvbiIsInBhZ2VpbmRleC5hZ2VudF90b29scyIsNjc4LDBd",
+              "name": "pageindex.agent_tools._split_structure",
+              "path": "pageindex/agent_tools.py",
+              "line": 678
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_success",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9zdWNjZXNzIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDMyMCwwXQ",
+              "name": "pageindex.agent_tools._success",
+              "path": "pageindex/agent_tools.py",
+              "line": 320
+            }
+          },
+          {
+            "type": "calls",
+            "targetName": "_success",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmQ0Y2MxODYzZmZhMjNkM2EzNjI5Njc1YyIsIl9zdWNjZXNzIiwiZnVuY3Rpb24iLCJwYWdlaW5kZXguYWdlbnRfdG9vbHMiLDMyMCwwXQ",
+              "name": "pageindex.agent_tools._success",
+              "path": "pageindex/agent_tools.py",
+              "line": 320
+            }
+          }
+        ]
+      },
+      "directRelationHit": true,
+      "directRelations": [
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_folder_unsupported",
+            "qualifiedName": "pageindex.agent_tools._folder_unsupported",
+            "path": "pageindex/agent_tools.py",
+            "line": 511
+          },
+          "line": 915
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_resolve_document",
+            "qualifiedName": "pageindex.agent_tools._resolve_document",
+            "path": "pageindex/agent_tools.py",
+            "line": 401
+          },
+          "line": 916
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_await_completion",
+            "qualifiedName": "pageindex.agent_tools._await_completion",
+            "path": "pageindex/agent_tools.py",
+            "line": 444
+          },
+          "line": 921
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_not_ready_error",
+            "qualifiedName": "pageindex.agent_tools._not_ready_error",
+            "path": "pageindex/agent_tools.py",
+            "line": 468
+          },
+          "line": 923
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "get_tree",
+            "qualifiedName": "pageindex.client.PageIndexClient.get_tree",
+            "path": "pageindex/client.py",
+            "line": 973
+          },
+          "line": 929
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_failure",
+            "qualifiedName": "pageindex.agent_tools._failure",
+            "path": "pageindex/agent_tools.py",
+            "line": 324
+          },
+          "line": 932
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_failure",
+            "qualifiedName": "pageindex.agent_tools._failure",
+            "path": "pageindex/agent_tools.py",
+            "line": 324
+          },
+          "line": 946
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_format_structure",
+            "qualifiedName": "pageindex.agent_tools._format_structure",
+            "path": "pageindex/agent_tools.py",
+            "line": 658
+          },
+          "line": 959
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_split_structure",
+            "qualifiedName": "pageindex.agent_tools._split_structure",
+            "path": "pageindex/agent_tools.py",
+            "line": 678
+          },
+          "line": 960
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_success",
+            "qualifiedName": "pageindex.agent_tools._success",
+            "path": "pageindex/agent_tools.py",
+            "line": 320
+          },
+          "line": 969
+        },
+        {
+          "type": "calls",
+          "status": "resolved",
+          "target": {
+            "name": "_success",
+            "qualifiedName": "pageindex.agent_tools._success",
+            "path": "pageindex/agent_tools.py",
+            "line": 320
+          },
+          "line": 996
+        }
+      ],
+      "crossFile": true
+    },
+    {
+      "id": "import-package-to-client-module",
+      "sourceFound": true,
+      "source": {
+        "name": "pageindex",
+        "path": "pageindex/__init__.py",
+        "line": 1
+      },
+      "expected": {
+        "path": "pageindex/client.py",
+        "name": "pageindex.client"
+      },
+      "baseline": {
+        "query": "pageindex",
+        "targetRank": null,
+        "evidenceCount": 8,
+        "contextBytes": 3653
+      },
+      "relationQuery": {
+        "query": "What does pageindex includes?",
+        "mode": "includes",
+        "target": {
+          "symbolId": "symbol:WyJmaWxlOjg0ZDJkY2UyOGZiYzMyODUyZGVkYzNkZCIsInBhZ2VpbmRleCIsIm1vZHVsZSIsIiIsMSwwXQ",
+          "name": "pageindex",
+          "path": "pageindex/__init__.py",
+          "line": 1
+        },
+        "targetRank": null,
+        "hit": true,
+        "evidenceCount": 8,
+        "contextBytes": 13712,
+        "relations": [
+          {
+            "type": "imports",
+            "targetName": ".chat_stream.ChatStream",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYwOTU2OTU1ZmQyNDA5YjQ3ODBmNjU0ZCIsImNoYXRfc3RyZWFtIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.chat_stream",
+              "path": "pageindex/chat_stream.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".chat_stream.MessagesStream",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYwOTU2OTU1ZmQyNDA5YjQ3ODBmNjU0ZCIsImNoYXRfc3RyZWFtIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.chat_stream",
+              "path": "pageindex/chat_stream.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".chat_stream.ChatObject",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYwOTU2OTU1ZmQyNDA5YjQ3ODBmNjU0ZCIsImNoYXRfc3RyZWFtIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.chat_stream",
+              "path": "pageindex/chat_stream.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".client.PageIndexClient",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImNsaWVudCIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.client",
+              "path": "pageindex/client.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".client.PageIndexCloudClient",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImNsaWVudCIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.client",
+              "path": "pageindex/client.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".client.PageIndexLocalClient",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjc4Zjg5NzFlMDgxYWVmYWQ5NWM1ZGJlZiIsImNsaWVudCIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.client",
+              "path": "pageindex/client.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".errors.PageIndexAPIError",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmU1NDMzMzExNDAwOGU3ZWY5MDZiNDU4MCIsImVycm9ycyIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.errors",
+              "path": "pageindex/errors.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".types.ChatConfig",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzMTJhZDAzNjk0ZjRmY2E2YmNhOTUwNCIsInR5cGVzIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.types",
+              "path": "pageindex/types.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".types.ChatProcessOptions",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzMTJhZDAzNjk0ZjRmY2E2YmNhOTUwNCIsInR5cGVzIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.types",
+              "path": "pageindex/types.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".types.CloudIndexConfig",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzMTJhZDAzNjk0ZjRmY2E2YmNhOTUwNCIsInR5cGVzIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.types",
+              "path": "pageindex/types.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".types.IndexConfig",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzMTJhZDAzNjk0ZjRmY2E2YmNhOTUwNCIsInR5cGVzIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.types",
+              "path": "pageindex/types.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".types.LocalIndexConfig",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzMTJhZDAzNjk0ZjRmY2E2YmNhOTUwNCIsInR5cGVzIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.types",
+              "path": "pageindex/types.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".flash.page_index_flash",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjM4Y2EyNTE0MTgzYTQ2ZTJlZTQ0ODIwOCIsImZsYXNoIiwibW9kdWxlIiwiIiwxLDBd",
+              "name": "pageindex.flash",
+              "path": "pageindex/flash/__init__.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".imaging.highlight_region",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmU2NWJhN2UzNDc4YjUxMGUxOTkyODIxOCIsImltYWdpbmciLCJtb2R1bGUiLCIiLDEsMF0",
+              "name": "pageindex.imaging",
+              "path": "pageindex/imaging.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".page_index_classic.page_index",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjYzZTIyYzM4NGJjZjI3OWIwYzJjNjY2MCIsInBhZ2VfaW5kZXhfY2xhc3NpYyIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.page_index_classic",
+              "path": "pageindex/page_index_classic.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".page_index_classic.page_index_main",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjYzZTIyYzM4NGJjZjI3OWIwYzJjNjY2MCIsInBhZ2VfaW5kZXhfY2xhc3NpYyIsIm1vZHVsZSIsIiIsMSwwXQ",
+              "name": "pageindex.page_index_classic",
+              "path": "pageindex/page_index_classic.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".page_index_md.md_to_tree",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOjE1YTg0ZDQwZGFiODYzYzU4NDA0NzJmNCIsInBhZ2VfaW5kZXhfbWQiLCJtb2R1bGUiLCIiLDEsMF0",
+              "name": "pageindex.page_index_md",
+              "path": "pageindex/page_index_md.py",
+              "line": 1
+            }
+          },
+          {
+            "type": "imports",
+            "targetName": ".tree_optimize.optimize_tree",
+            "peer": {
+              "symbolId": "symbol:WyJmaWxlOmYzNjkwY2RlOWRjOTdhNjE5OTliMDY3OCIsInRyZWVfb3B0aW1pemUiLCJtb2R1bGUiLCIiLDEsMF0",
+              "name": "pageindex.tree_optimize",
+              "path": "pageindex/tree_optimize.py",
+              "line": 1
+            }
+          }
+        ]
+      },
+      "directRelationHit": true,
+      "directRelations": [
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "chat_stream",
+            "qualifiedName": "pageindex.chat_stream",
+            "path": "pageindex/chat_stream.py",
+            "line": 1
+          },
+          "line": 4
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "chat_stream",
+            "qualifiedName": "pageindex.chat_stream",
+            "path": "pageindex/chat_stream.py",
+            "line": 1
+          },
+          "line": 4
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "chat_stream",
+            "qualifiedName": "pageindex.chat_stream",
+            "path": "pageindex/chat_stream.py",
+            "line": 1
+          },
+          "line": 4
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "client",
+            "qualifiedName": "pageindex.client",
+            "path": "pageindex/client.py",
+            "line": 1
+          },
+          "line": 5
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "client",
+            "qualifiedName": "pageindex.client",
+            "path": "pageindex/client.py",
+            "line": 1
+          },
+          "line": 5
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "client",
+            "qualifiedName": "pageindex.client",
+            "path": "pageindex/client.py",
+            "line": 1
+          },
+          "line": 5
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "errors",
+            "qualifiedName": "pageindex.errors",
+            "path": "pageindex/errors.py",
+            "line": 1
+          },
+          "line": 6
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "types",
+            "qualifiedName": "pageindex.types",
+            "path": "pageindex/types.py",
+            "line": 1
+          },
+          "line": 7
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "types",
+            "qualifiedName": "pageindex.types",
+            "path": "pageindex/types.py",
+            "line": 1
+          },
+          "line": 7
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "types",
+            "qualifiedName": "pageindex.types",
+            "path": "pageindex/types.py",
+            "line": 1
+          },
+          "line": 7
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "types",
+            "qualifiedName": "pageindex.types",
+            "path": "pageindex/types.py",
+            "line": 1
+          },
+          "line": 7
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "types",
+            "qualifiedName": "pageindex.types",
+            "path": "pageindex/types.py",
+            "line": 1
+          },
+          "line": 7
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "flash",
+            "qualifiedName": "pageindex.flash",
+            "path": "pageindex/flash/__init__.py",
+            "line": 1
+          },
+          "line": 11
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "imaging",
+            "qualifiedName": "pageindex.imaging",
+            "path": "pageindex/imaging.py",
+            "line": 1
+          },
+          "line": 12
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "page_index_classic",
+            "qualifiedName": "pageindex.page_index_classic",
+            "path": "pageindex/page_index_classic.py",
+            "line": 1
+          },
+          "line": 13
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "page_index_classic",
+            "qualifiedName": "pageindex.page_index_classic",
+            "path": "pageindex/page_index_classic.py",
+            "line": 1
+          },
+          "line": 13
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "page_index_md",
+            "qualifiedName": "pageindex.page_index_md",
+            "path": "pageindex/page_index_md.py",
+            "line": 1
+          },
+          "line": 14
+        },
+        {
+          "type": "imports",
+          "status": "resolved",
+          "target": {
+            "name": "tree_optimize",
+            "qualifiedName": "pageindex.tree_optimize",
+            "path": "pageindex/tree_optimize.py",
+            "line": 1
+          },
+          "line": 15
+        }
+      ],
+      "crossFile": true
+    }
+  ],
+  "chain": {
+    "id": "two-hop-tool-client-utils",
+    "sourceFound": true,
+    "path": [
+      {
+        "name": "pageindex.agent_tools._get_document_structure",
+        "path": "pageindex/agent_tools.py",
+        "line": 910
+      },
+      {
+        "name": "pageindex.client.PageIndexClient.get_tree",
+        "path": "pageindex/client.py",
+        "line": 973
+      },
+      {
+        "name": "pageindex.utils._subtree",
+        "path": "pageindex/utils.py",
+        "line": 1070
+      }
+    ],
+    "firstHop": true,
+    "secondHop": true,
+    "firstRelations": [
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_folder_unsupported",
+          "qualifiedName": "pageindex.agent_tools._folder_unsupported",
+          "path": "pageindex/agent_tools.py",
+          "line": 511
+        },
+        "line": 915
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_resolve_document",
+          "qualifiedName": "pageindex.agent_tools._resolve_document",
+          "path": "pageindex/agent_tools.py",
+          "line": 401
+        },
+        "line": 916
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_await_completion",
+          "qualifiedName": "pageindex.agent_tools._await_completion",
+          "path": "pageindex/agent_tools.py",
+          "line": 444
+        },
+        "line": 921
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_not_ready_error",
+          "qualifiedName": "pageindex.agent_tools._not_ready_error",
+          "path": "pageindex/agent_tools.py",
+          "line": 468
+        },
+        "line": 923
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "get_tree",
+          "qualifiedName": "pageindex.client.PageIndexClient.get_tree",
+          "path": "pageindex/client.py",
+          "line": 973
+        },
+        "line": 929
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_failure",
+          "qualifiedName": "pageindex.agent_tools._failure",
+          "path": "pageindex/agent_tools.py",
+          "line": 324
+        },
+        "line": 932
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_failure",
+          "qualifiedName": "pageindex.agent_tools._failure",
+          "path": "pageindex/agent_tools.py",
+          "line": 324
+        },
+        "line": 946
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_format_structure",
+          "qualifiedName": "pageindex.agent_tools._format_structure",
+          "path": "pageindex/agent_tools.py",
+          "line": 658
+        },
+        "line": 959
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_split_structure",
+          "qualifiedName": "pageindex.agent_tools._split_structure",
+          "path": "pageindex/agent_tools.py",
+          "line": 678
+        },
+        "line": 960
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_success",
+          "qualifiedName": "pageindex.agent_tools._success",
+          "path": "pageindex/agent_tools.py",
+          "line": 320
+        },
+        "line": 969
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_success",
+          "qualifiedName": "pageindex.agent_tools._success",
+          "path": "pageindex/agent_tools.py",
+          "line": 320
+        },
+        "line": 996
+      }
+    ],
+    "secondRelations": [
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "get_tree",
+          "qualifiedName": "pageindex.client.PageIndexClient.get_tree",
+          "path": "pageindex/client.py",
+          "line": 973
+        },
+        "line": 992
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "_subtree",
+          "qualifiedName": "pageindex.utils._subtree",
+          "path": "pageindex/utils.py",
+          "line": 1070
+        },
+        "line": 997
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "get",
+          "qualifiedName": "pageindex.local_chat._ResponsesEnvelope.get",
+          "path": "pageindex/local_chat.py",
+          "line": 1290
+        },
+        "line": 998
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "get_document",
+          "qualifiedName": "pageindex.client.PageIndexClient.get_document",
+          "path": "pageindex/client.py",
+          "line": 1998
+        },
+        "line": 998
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "unify_tree",
+          "qualifiedName": "pageindex.utils.unify_tree",
+          "path": "pageindex/utils.py",
+          "line": 1474
+        },
+        "line": 999
+      },
+      {
+        "type": "calls",
+        "status": "resolved",
+        "target": {
+          "name": "remove_fields",
+          "qualifiedName": "pageindex.utils.remove_fields",
+          "path": "pageindex/utils.py",
+          "line": 671
+        },
+        "line": 1001
+      }
+    ]
+  },
+  "summary": {
+    "relationCases": 4,
+    "directRelationHits": 4,
+    "relationQueryHits": 4,
+    "baselineTargetHits": 0,
+    "crossFileHits": 4,
+    "twoHopPathComplete": true
+  }
+}
