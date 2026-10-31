@@ -117,7 +117,7 @@ function pointerShape(targetName) {
   if (!base) return null;
   const properties = [...value.matchAll(/(?:\.|->)([A-Za-z_$][\w$]*)/gu)].map((match) => match[1]);
   return { base, property: properties.at(-1) || null,
-    selector: value.match(/^[A-Za-z_$][\w$]*\s*\[([^\]\n]+)\]/u)?.[1]?.replaceAll(/\s+/g, '') || null };
+    selector: [...value.matchAll(/\[([^\]\n]+)\]/gu)].map((match) => match[1].replaceAll(/\s+/g, '')).join('|') || null };
 }
 
 function pointerShapeFor(relation, sourceCache, index) {
@@ -127,7 +127,7 @@ function pointerShapeFor(relation, sourceCache, index) {
   if (!source) return direct;
   const lines = source.source.split(/\n/);
   const line = lines[Math.max(0, (relation.start_line || 1) - 1)] || '';
-  const expressions = [...line.matchAll(/([A-Za-z_$][\w$]*(?:\s*\[[^\]\n]+\])?\s*(?:\.|->)\s*[A-Za-z_$][\w$]*)\s*\(/gu)];
+  const expressions = [...line.matchAll(/([A-Za-z_$][\w$]*(?:(?:\s*(?:->|\.)\s*[A-Za-z_$][\w$]*)|(?:\s*\[[^\]\n]+\]))*)\s*\(/gu)];
   const matching = expressions.find((match) => match[0].endsWith(`${relation.target_name}(`));
   return matching ? pointerShape(matching[1]) : direct;
 }
@@ -138,7 +138,7 @@ function assignmentShape(lhs) {
   if (!base) return null;
   const properties = [...value.matchAll(/(?:\.|->)([A-Za-z_$][\w$]*)/gu)].map((match) => match[1]);
   return { base, property: properties.at(-1) || null,
-    selector: value.match(/^[A-Za-z_$][\w$]*\s*\[([^\]\n]+)\]/u)?.[1]?.replaceAll(/\s+/g, '') || null };
+    selector: [...value.matchAll(/\[([^\]\n]+)\]/gu)].map((match) => match[1].replaceAll(/\s+/g, '')).join('|') || null };
 }
 
 function lineAt(source, offset) {
@@ -169,7 +169,8 @@ function pointerAssignments(index, relation, sourceCache, filesCache) {
       const left = assignmentShape(match[1]);
       if (!left || left.base !== target.base
         || (target.property && left.property !== target.property)
-        || (target.selector && left.selector !== target.selector)) continue;
+        || (target.selector && left.selector && target.selector !== left.selector
+          && /^\d+(?:\|\d+)*$/u.test(target.selector) && /^\d+(?:\|\d+)*$/u.test(left.selector))) continue;
 
       const line = lineAt(source.source, match.index);
       assignments.push({ file: file.path, line, name: match[2] });
@@ -200,10 +201,40 @@ function registrationCandidates(index, relation, sourceCache) {
   return { candidates: [], reason: unique.length ? '注册调用中存在多个可能的函数目标' : '注册调用参数没有唯一对应的函数定义' };
 }
 
+function registeredTargets(index, relation, sourceCache, filesCache) {
+  const shape = pointerShapeFor(relation, sourceCache, index);
+  if (shape?.property !== 'func') return [];
+  if (filesCache.registeredTargets) return filesCache.registeredTargets;
+  const candidatesByName = new Map();
+  const targets = new Map();
+  const registrationCall = /\b[A-Za-z_$][\w$]*(?:register|handler|callback|set_bitmask_protocol_detection|protocol_detection)[A-Za-z_$\d]*\s*\(([\s\S]*?)\)/giu;
+  const uniqueFunctions = (name) => {
+    if (!IDENTIFIER.test(name)) return [];
+    if (!candidatesByName.has(name)) candidatesByName.set(name, index.findSymbols({ name, kinds: FUNCTION_KINDS, languages: ['c', 'cpp'], limit: 128 }));
+    return candidatesByName.get(name);
+  };
+  for (const file of filesCache.value || (filesCache.value = sourceFiles(index))) {
+    const source = sourceFor(index, file.path, sourceCache);
+    if (!source) continue;
+    for (const match of source.source.matchAll(registrationCall)) {
+      for (const identifier of match[1].matchAll(/\b[A-Za-z_$][\w$]*\b/gu)) {
+        const functions = uniqueFunctions(identifier[0]);
+        if (functions.length !== 1) continue;
+        targets.set(functions[0].symbolId, functions[0]);
+      }
+    }
+  }
+  filesCache.registeredTargets = [...targets.values()].sort((a, b) => a.path.localeCompare(b.path)
+    || a.sourceSpan.startLine - b.sourceSpan.startLine || a.symbolId.localeCompare(b.symbolId));
+  return filesCache.registeredTargets;
+}
+
 function indirectTargets(index, relation, sourceCache, filesCache) {
   const direct = relation.target_id ? index.getSymbol(relation.target_id) : null;
   const registered = registrationCandidates(index, relation, sourceCache).candidates;
   if (registered.length) return registered;
+  const callbackTargets = registeredTargets(index, relation, sourceCache, filesCache);
+  if (callbackTargets.length) return callbackTargets;
   if (direct) return [];
   const assignments = pointerAssignments(index, relation, sourceCache, filesCache);
   const symbols = [];
@@ -248,6 +279,44 @@ function verifyRepository(index, repository) {
       fail('index_stale', '当前仓库源码已变化，索引快照已过期', { indexedContentDigest: index.manifest.contentDigest, currentContentDigest: digest });
     }
   }
+}
+
+function fallbackCalls(index, symbol, sourceCache) {
+  if (!['c', 'cpp'].includes(symbol.language)) return [];
+  const source = sourceFor(index, symbol.path, sourceCache)?.source;
+  if (!source) return [];
+  const lines = source.split(/\n/);
+  const start = lines.slice(0, Math.max(0, symbol.sourceSpan.startLine - 1)).join('\n').length
+    + (symbol.sourceSpan.startLine > 1 ? 1 : 0);
+  const end = lines.slice(0, symbol.sourceSpan.endLine).join('\n').length;
+  const body = source.slice(start, end);
+  const sanitized = body
+    .replace(/\/\*[\s\S]*?\*\//g, (value) => value.replace(/[^\n]/g, ' '))
+    .replace(/\/\/[^\n]*/g, (value) => value.replace(/[^\n]/g, ' '))
+    .replace(/"(?:\\[^\n]|[^"\\\n])*"/g, (value) => value.replace(/[^\n]/g, ' '))
+    .replace(/'(?:\\[^\n]|[^'\\\n])*'/g, (value) => value.replace(/[^\n]/g, ' '));
+  const ignored = new Set(['if', 'for', 'while', 'switch', 'sizeof', 'return', 'catch']);
+  const result = [];
+  const seen = new Set();
+  for (const match of sanitized.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/gu)) {
+    const name = match[1];
+    if (ignored.has(name) || seen.has(`${name}:${match.index}`)) continue;
+    const candidates = index.findSymbols({ name, kinds: FUNCTION_KINDS, languages: ['c', 'cpp'], limit: 128 });
+    if (candidates.length !== 1) continue;
+    seen.add(`${name}:${match.index}`);
+    const target = candidates[0];
+    const line = symbol.sourceSpan.startLine + lineAt(body, match.index) - 1;
+    result.push({ relation_id: `relation:${hashText(JSON.stringify([symbol.symbolId, 'calls', target.symbolId, line])).slice(0, 32)}`,
+      source_id: symbol.symbolId, target_id: target.symbolId, target_name: name, type: 'calls', status: 'resolved', confidence: 0.7,
+      origin: 'source-fallback', path: symbol.path, start_line: line, end_line: line, start_column: 0, end_column: null });
+  }
+  return result;
+}
+
+function mergeRelations(relations) {
+  return [...new Map(relations.map((relation) => [
+    `${relation.path}:${relation.start_line}:${relation.target_name}:${relation.type}`, relation,
+  ])).values()];
 }
 
 function unresolved(relation, reason) {
@@ -302,7 +371,10 @@ export function querySourceRanges(index, request = {}) {
   };
   while (queue.length) {
     const current = queue.shift();
-    const relations = index.getRelationsForSource(current.symbol.symbolId, ['calls']).slice().sort(relationSort);
+    const relations = mergeRelations([
+      ...index.getRelationsForSource(current.symbol.symbolId, ['calls']),
+      ...fallbackCalls(index, current.symbol, sourceCache),
+    ]).sort(relationSort);
     for (const relation of relations) {
       addLocation(locations, null, relation);
       let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
