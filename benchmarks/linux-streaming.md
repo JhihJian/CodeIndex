@@ -114,6 +114,6 @@ node --max-old-space-size=2048 benchmarks/verify-linux-streaming.mjs \
   .data/linux-stream-v5 --update
 ```
 
-构建、阶段进度、查询、证据核验、环境与无变化更新记录位于 [`results/linux-streaming-*`](results)。低内存资源回归见 [`streaming-memory.json`](results/streaming-memory.json)，PageIndex 回归见 [`streaming-pageindex.json`](results/streaming-pageindex.json)。实现与恢复行为见 [`流式构建说明`](../docs/streaming-index.md)。
+构建、阶段进度、查询、证据核验、环境与无变化更新记录位于 [`results/linux-streaming-*`](results)。低内存资源回归见 [`streaming-memory.json`](results/streaming-memory.json)，PageIndex 回归见 [`streaming-pageindex.json`](results/streaming-pageindex.json)。当前构建与恢复行为见 [`原生索引说明`](../docs/native-index.md)。
 
 旧版未接入 C 解析时的 66.66 秒构建和 C 问题 0/4，以及早期四文件适配器测试，保留在 [`历史对比报告`](linux-code-review-graph-comparison.md)。当前 C 适配器仅将带定义体的类型计为定义符号，旧版曾将类型引用也计入，因此四文件符号数量与旧记录采用不同口径。

@@ -13,7 +13,7 @@ CodeIndex 0.4 使用 TypeScript 语法 AST、CPython 3.14 和文件级故障隔�
 - `source_fts` 保存完整纳入文本，包括 unsupported 和 partial 文件。`--mode content` 使用 unicode61 短语语义，证据定位实际命中并核验冻结源码摘要。metadata-only 跳过源码 blob。
 - 新格式为 `codeindex-index-0.4.0` / `codeindex-compact-2`，旧索引重新构建。删除最后一个 Python 输入后，更新按剩余语言决定运行时依赖。
 
-运行契约见 [原生索引说明](../docs/native-index.md)，设计与验收约束见 [改进计划](../docs/parser-reliability-plan.md)。
+运行契约见 [原生索引说明](../docs/native-index.md)。
 
 ## 输入与测量方法
 

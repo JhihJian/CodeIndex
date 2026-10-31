@@ -55,7 +55,7 @@ go build -o /data/dev/benchmark-tools/zoekt-audit /data/dev/CodeIndex/benchmarks
 ]
 ```
 
-脚本使用 CodeIndex 扫描器选出最多 5 MiB 的文本文件，逐文件复制并校验摘要，再创建只有一个初始提交的独立 Git 仓库。所有工具接收同一份文件集合，各自保留原有语言支持和忽略规则。本轮 PageIndex 输入含本地未跟踪的 `docs/codeindex-architecture.md`（22,456 字节，SHA-256 `9b7f350c40c12051d4a8d10c3b9bd090d64350ff601cef411b5c7b58a2b75e1f`），精确输入由上游提交与该额外文件共同组成。精确复跑应使用保留的输入副本或匹配文件清单摘要的输入。Linux 来自 v6.12 源码包，其 SHA-256 为 `b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb`，另含基准工作区的 `.code-review-graph/.gitignore`。
+脚本使用 CodeIndex 扫描器选出最多 5 MiB 的文本文件，逐文件复制并校验摘要，再创建只有一个初始提交的独立 Git 仓库。所有工具接收同一份文件集合，各自保留原有语言支持和忽略规则。本轮 PageIndex 输入含本地未跟踪的额外架构说明文件（22,456 字节，SHA-256 `9b7f350c40c12051d4a8d10c3b9bd090d64350ff601cef411b5c7b58a2b75e1f`），精确输入由上游提交与该额外文件共同组成。精确复跑应使用保留的输入副本或匹配文件清单摘要的输入。Linux 来自 v6.12 源码包，其 SHA-256 为 `b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb`，另含基准工作区的 `.code-review-graph/.gitignore`。
 
 ```bash
 node benchmarks/competitors/prepare-inputs.mjs .data/competitors/sources.json .data/competitors/inputs

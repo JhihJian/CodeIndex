@@ -69,7 +69,7 @@ node bin/codeindex.js update --repo /path/to/repository --store /path/to/index -
 
 默认快照包含 `manifest.json`、`index.db`、`source/`、`tree/` 和 `native/`。JSONL 由 `export` 显式生成，导出目录必须为空，其中的清单记录原快照位置。源码 blob 和查询数据库继续由原快照保存，审计导出需要与原快照一同留存。Cscope 原生边保持原生格式，SQL 关系 JSONL 覆盖已存储的 SQL 事实。
 
-旧版索引需要重新执行 `index`。新快照使用 `codeindex-index-0.4.0` / `codeindex-compact-2`，发布目录与内容身份分离，重建和增量均保留旧读者使用的目录。使用方法、并行度、异步 JavaScript API、文件边界及更新成本见 [原生索引运行说明](docs/native-index.md)。原始候选架构保留在 [架构设计](docs/codeindex-architecture.md)。
+旧版索引需要重新执行 `index`。新快照使用 `codeindex-index-0.4.0` / `codeindex-compact-2`，发布目录与内容身份分离，重建和增量均保留旧读者使用的目录。使用方法、并行度、异步 JavaScript API、文件边界及更新成本见 [原生索引运行说明](docs/native-index.md)。
 
 ## 接入代码助手
 
@@ -105,7 +105,7 @@ node bin/codeindex.js benchmark \
   --output benchmarks/results/pageindex-native.json
 ```
 
-0.4 在 Node 24.13.1 和 22.23.2 各通过 122 项测试，并核验三个真实项目共 171,129 个文件的完整正文。符号文件命中、声明行证据及原生调用能力分别统计，结果见 [解析可靠性与正文检索验收](benchmarks/parser-reliability.md)。历史 Linux 与 PageIndex 结果保存在 [benchmarks/results](benchmarks/results)。
+当前代码测试套件已通过 125 项测试，并核验三个真实项目共 171,129 个文件的完整正文。符号文件命中、声明行证据及原生调用能力分别统计，历史 0.4 验收结果见 [解析可靠性与正文检索验收](benchmarks/parser-reliability.md)。历史 Linux 与 PageIndex 结果保存在 [benchmarks/results](benchmarks/results)。
 
 以下报告保留各自版本和测量口径：
 

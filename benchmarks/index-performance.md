@@ -6,7 +6,7 @@
 
 基线实现为 `9222f7efca28db10c90f06becd5799196d433e27`，历史结果收录于 `7904b7d`；优化实现为 `b42ddc4`，Linux 最终复测使用修复宏尾部和跨行字符串增量引用的 `413a915`。环境沿用 Ryzen 7 255、16 逻辑 CPU、19.32 GiB 物理内存、Node 24.13.1、Universal Ctags 5.9、Cscope 15.9。完整历史环境及其他工具结果见 [索引工具实测对比](index-tool-comparison.md)。
 
-输入保持 PageIndex 155 文件、TypeScript 67,863 文件、Linux v6.12 86,363 文件，共 154,381 文件。TypeScript 输入包含 Go 等其他语言。PageIndex 包含额外的 `docs/codeindex-architecture.md`，Linux 包含额外的 `.code-review-graph/.gitignore`，与历史清单一致。
+输入保持 PageIndex 155 文件、TypeScript 67,863 文件、Linux v6.12 86,363 文件，共 154,381 文件。TypeScript 输入包含 Go 等其他语言。PageIndex 包含额外的架构说明文件，Linux 包含额外的 `.code-review-graph/.gitignore`，与历史清单一致。
 
 全量建库前预读源码和 Git 文件，使用新输出目录，无解析缓存复用。表中耗时包含 CLI 启动、扫描、源码冻结、建库、校验和发布。安装、输入准备和独立正确性审计单独计量。每个配置测量一次，文件缓存、后台 I/O 和运行波动仍会影响具体数值。
 

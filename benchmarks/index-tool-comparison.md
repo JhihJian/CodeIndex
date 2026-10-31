@@ -101,7 +101,7 @@ CodeIndex 保留了固定快照、SHA-256 和字节范围证据契约，同时�
 | TypeScript | 67,863 | 215,644,618 | `8d9b6da99ea7d4a8e7d906dd2532456dfe14e24f` |
 | Linux | 86,363 | 1,212,793,499 | v6.12 源码包，基准工作区提交 `e81dbc9fe6c78c547c2ce7a3354b52479b26edd9` |
 
-输入由统一文本扫描器筛选，单文件上限为 5 MiB，再复制成隔离 Git 仓库。PageIndex 包含原工作区未跟踪的 `docs/codeindex-architecture.md`，Linux 包含基准工作区额外的 `.code-review-graph/.gitignore`。来源状态、输入提交、文件清单摘要均保存在 [inputs.json](results/competitors/inputs.json)。输入只包含单个初始 Git 提交，历史检索能力属于另一个测试范围。
+输入由统一文本扫描器筛选，单文件上限为 5 MiB，再复制成隔离 Git 仓库。PageIndex 包含原工作区未跟踪的额外架构说明文件，Linux 包含基准工作区额外的 `.code-review-graph/.gitignore`。来源状态、输入提交、文件清单摘要均保存在 [inputs.json](results/competitors/inputs.json)。输入只包含单个初始 Git 提交，历史检索能力属于另一个测试范围。
 
 GNU time 最大 RSS、同时存活后代进程 RSS 总和及 cgroup 峰值分别保留。进程 RSS 求和可能重复共享页，0.25 秒采样会漏掉短进程。早期短操作的进程树样本可能只采到启动器，因此主表采用 GNU time RSS；后续测量增加 `workloadSampled`，未采到被测进程时该项为 null。cgroup 还包含文件缓存。正式建库和更新均为单次测量；14 个预先选定标识符用于功能验收，进一步评价定位质量可扩充随机抽样、同名符号和自然语言任务。
 

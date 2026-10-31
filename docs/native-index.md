@@ -42,6 +42,8 @@ FTS 限定候选数量，随后加载候选符号的详细元数据。正文使�
 
 C/C++ 调用与引用通过 Cscope 按需查询。Python/JS/TS 调用、导入、继承和 C include 等事实从 SQL 读取。目标解析优先考虑当前文件与作用域，并限定相应语言组，歧义目标保留 `unresolved`。关系查询默认最多返回 256 条，原生截断及超过 4,096 条 SQL 目标候选会给出提示。
 
+入口下游范围查询使用 `ranges` 命令或 `querySourceRanges()`。入口可用仓库相对路径、函数名和行号定位；目标唯一时递归沿调用关系展开，并按文件合并相关函数的最小起止行。结果固定绑定 `snapshotId`、Git revision 和索引版本。同一文件指针赋值或注册调用只有在目标函数能由当前索引唯一确认时才继续追踪，否则在 `unresolved` 中保留调用位置和原因。循环、递归深度、节点数和关系截断都会停止继续展开并留下边界信息。
+
 `--metadata-only` 读取查询数据库和必要的原生交叉引用产物。源码证据阶段按需读取 blob，验证 SHA-256，再按预算裁剪。输出 `startByte/endByte` 对应实际返回的 UTF-8 内容，默认最多 60 行。正文证据通过 FTS 实际高亮位置定位，`match` 保存完整匹配范围，超出行预算时 `truncated=true`。Ctags 位置以源码行为粒度；Python/JS/TS 解析器统一提供 UTF-16 列，由构建器转换为 UTF-8 字节。
 
 `stats.relations` 只统计 SQL 关系。`native.files` 是 C/C++ 主要输入数，`native.indexedFiles` 是 Cscope 实际文件数。Cscope 允许沿已保存文件白名单内的 include 扩展；统计交叉引用范围时应使用实际文件数。
@@ -66,7 +68,7 @@ node bin/codeindex.js export --store /path/to/index --output /path/to/empty-audi
 
 导出目录必须为空。产物包含文件、符号、包含关系、SQL 关系 JSONL，以及原生 Cscope 数据和清单。原生边维持 Cscope 格式，源码 blob 与 SQLite 仍存放在清单引用的原快照中。归档时应一起保存原快照，查询命令继续指向 store。
 
-默认构建省去 `parsed.jsonl`、全量导航 JSONL 及全部关系的重复物化。导出会遍历符号和已保存关系，其耗时单独计算。
+默认构建不重复物化全量解析结果、导航数据和关系 JSONL。导出会遍历符号和已保存关系，其耗时单独计算。
 
 ## 验证入口
 
@@ -79,7 +81,8 @@ node bin/codeindex.js export --store /path/to/index --output /path/to/empty-audi
 - `test/production.test.js`：原生增量、旧读者、重命名、JS/TS 导入、UTF-8 证据、产物恢复和审计导出。
 - `test/native-tools.test.js`：真实工具、路径、迁移、倒排损坏、超时和错误诊断。
 - `test/compact-store.test.js`：FTS、稳定身份、增量隔离和偏移。
+- `test/source-ranges.test.js`：入口解析、跨文件下游范围、循环、限制、歧义、过期快照、函数指针、注册关系和 unresolved 边界。
 - `test/streaming.test.js`：批次消费、失败清理、配置变化及全量/增量一致性。
 - `benchmarks/verify-linux-native.mjs`：Linux C 定位、双向调用、源码摘要和范围核验，`--update` 可执行自动恢复的单文件更新测量。
 
-0.3 的全量、更新与内存测量见 [性能迭代报告](../benchmarks/index-performance.md)，0.2 的验收记录见 [Linux 原生后端](../benchmarks/linux-native.md)。Tree-sitter 流式实现的历史说明保留在 [streaming-index.md](streaming-index.md)。
+0.3 的全量、更新与内存测量见 [性能迭代报告](../benchmarks/index-performance.md)，0.2 的验收记录见 [Linux 原生后端](../benchmarks/linux-native.md)。历史实现报告保留在 `benchmarks/`，当前构建和恢复行为以本文为准。
