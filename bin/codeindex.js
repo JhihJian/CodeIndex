@@ -3,6 +3,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { indexRepository, loadIndex, exportIndex } from '../src/lib/indexer.js';
 import { askPi, formatQuery, queryIndex } from '../src/lib/query.js';
+import { querySourceRanges } from '../src/lib/source-ranges.js';
 import { runBenchmark } from '../src/lib/benchmark.js';
 
 function parseArgs(argv) {
@@ -24,6 +25,7 @@ function usage() {
   update    --repo PATH --store PATH [--progress] [--workers 1..8] [--python PATH]
   inspect   --store PATH [--repo-id ID]
   query     --store PATH --query TEXT [--metadata-only] [--mode auto|symbol|content] [--llm --provider NAME --model NAME]
+  ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--snapshot-id ID] [--repo-id ID] [--json]
   export    --store PATH --output PATH [--repo-id ID]
   benchmark --repo PATH --store PATH --questions FILE [--output FILE] [--force]
 `);
@@ -46,6 +48,26 @@ try {
     const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
     try { jsonOrPrint({ manifest: index.manifest, counts: { ...index.stats(), nodes: index.manifest.stats.nodes } }, true); }
     finally { index.close(); }
+  } else if (options.command === 'ranges') {
+    if (!options.entry) throw new Error('ranges 需要 --entry JSON');
+    let request;
+    try { request = JSON.parse(options.entry); }
+    catch (error) { throw new Error(`ranges 的 --entry 不是有效 JSON：${error.message}`); }
+    if (request.entry === undefined) {
+      const { repository, snapshotId, indexVersion, maxDepth, maxNodes, ...entry } = request;
+      request = { repository, snapshotId, indexVersion, maxDepth, maxNodes, entry };
+    }
+    const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
+    let result;
+    try {
+      result = querySourceRanges(index, { ...request,
+        repository: options.repository || request.repository,
+        snapshotId: options.snapshotid || request.snapshotId,
+        indexVersion: options.indexversion || request.indexVersion,
+        maxDepth: options.maxdepth === undefined ? request.maxDepth : Number(options.maxdepth),
+        maxNodes: options.maxnodes === undefined ? request.maxNodes : Number(options.maxnodes) });
+    } finally { index.close(); }
+    jsonOrPrint(result, true);
   } else if (options.command === 'query') {
     if (!options.query) throw new Error('query 需要 --query');
     const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
@@ -70,7 +92,11 @@ try {
     usage(); process.exitCode = 1;
   }
 } catch (error) {
-  console.error(`CodeIndex error: ${error.message}`);
+  if (options.command === 'ranges' && options.json) {
+    console.error(JSON.stringify({ error: { code: error.code || 'query_failed', message: error.message, details: error.details || {} } }, null, 2));
+  } else {
+    console.error(`CodeIndex error: ${error.message}`);
+  }
   if (options.debug) console.error(error.stack);
   process.exitCode = 1;
 }
