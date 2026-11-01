@@ -52,7 +52,7 @@ node bin/codeindex.js ranges-batch --store /path/to/index \
   --repository /path/to/repository --metrics-output /path/to/ranges-metrics.json
 ```
 
-批量执行当前为单进程有界串行调度。缓存复用、耗时和资源表现必须以实际输入集的冷启动/热启动测量为准，不能从接口设计推导固定加速。
+批量执行当前为单进程有界串行调度。原生关系缓存默认保留 32 个查询结果，可通过库接口的 `nativeCacheLimit` 或 CLI 的 `--native-cache-limit` 调整；提高上限可能显著增加内存，但只有在实际命中率和端到端耗时都改善时才有价值。缓存复用、耗时和资源表现必须以实际输入集的冷启动/热启动测量为准，不能从接口设计推导固定加速。
 
 性能对照可使用 `benchmarks/compare-ranges-batch.mjs`。它会逐条比较两个 JSONL 输出的请求身份、状态、错误、快照引用、完整范围和 unresolved，并根据两个 metrics 文件验证实际耗时降幅。例如：
 

@@ -45,6 +45,7 @@ export function attachRelations(index, options = {}) {
     const key = `${queryContext?.snapshotId || index.manifest.snapshotId}:${mode}:${name}`;
     if (!cache.has(key)) {
       queryContext?.queryStats && (queryContext.queryStats.relationCacheMisses = (queryContext.queryStats.relationCacheMisses || 0) + 1);
+      queryContext?.queryStats && (queryContext.queryStats.nativeCacheMisses = (queryContext.queryStats.nativeCacheMisses || 0) + 1);
       nativeTools ||= resolveNativeTools({ cscope: options.cscope, needsCtags: false });
       const nativeStarted = performance.now();
       let response;
@@ -58,10 +59,15 @@ export function attachRelations(index, options = {}) {
           queryContext.queryStats.nativeQueryMs = (queryContext.queryStats.nativeQueryMs || 0) + performance.now() - nativeStarted;
         }
       }
-      if (cache.size >= 32) cache.delete(cache.keys().next().value);
+      const capacity = queryContext?.nativeCacheLimit || 32;
+      if (cache.size >= capacity) {
+        cache.delete(cache.keys().next().value);
+        queryContext?.queryStats && (queryContext.queryStats.nativeCacheEvictions = (queryContext.queryStats.nativeCacheEvictions || 0) + 1);
+      }
       cache.set(key, response);
     } else {
       queryContext?.queryStats && (queryContext.queryStats.relationCacheHits = (queryContext.queryStats.relationCacheHits || 0) + 1);
+      queryContext?.queryStats && (queryContext.queryStats.nativeCacheHits = (queryContext.queryStats.nativeCacheHits || 0) + 1);
     }
     const response = cache.get(key);
     if (response.truncated) notices.push(`原生 ${mode} 查询超过 ${maxRelations} 条，结果已截断。`);

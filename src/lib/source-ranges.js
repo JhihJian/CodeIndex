@@ -335,9 +335,17 @@ function verifyRepository(index, repository) {
 
 function fallbackCalls(index, symbol, sourceCache, context) {
   if (!['c', 'cpp'].includes(symbol.language)) return [];
-  const source = sourceFor(index, symbol.path, sourceCache, context)?.source;
+  const key = context ? cacheKey(context, { mode: 'fallback', symbolId: symbol.symbolId, path: symbol.path,
+    startLine: symbol.sourceSpan.startLine, endLine: symbol.sourceSpan.endLine }) : null;
+  if (key && context.fallbackResults.has(key)) {
+    count(context, 'fallbackCacheHits');
+    return context.fallbackResults.get(key);
+  }
+  count(context, 'fallbackCacheMisses');
+  const cached = sourceFor(index, symbol.path, sourceCache, context);
+  const source = cached?.source;
   if (!source) return [];
-  const lines = source.split(/\n/);
+  const lines = sourceLines(cached);
   const start = lines.slice(0, Math.max(0, symbol.sourceSpan.startLine - 1)).join('\n').length
     + (symbol.sourceSpan.startLine > 1 ? 1 : 0);
   const end = lines.slice(0, symbol.sourceSpan.endLine).join('\n').length;
@@ -362,6 +370,7 @@ function fallbackCalls(index, symbol, sourceCache, context) {
       source_id: symbol.symbolId, target_id: target.symbolId, target_name: name, type: 'calls', status: 'resolved', confidence: 0.7,
       origin: 'source-fallback', path: symbol.path, start_line: line, end_line: line, start_column: 0, end_column: null });
   }
+  if (key) context.fallbackResults.set(key, result);
   return result;
 }
 
@@ -560,6 +569,8 @@ function isTimeoutError(error) {
 export function querySourceRangesBatch(index, requests = [], options = {}) {
   if (!index?.manifest?.snapshotId) fail('invalid_index', '当前对象不是可查询的 CodeIndex 快照');
   const inputOptions = options && typeof options === 'object' ? options : {};
+  const nativeCacheLimit = inputOptions.nativeCacheLimit === undefined ? 32 : Number(inputOptions.nativeCacheLimit);
+  if (!Number.isSafeInteger(nativeCacheLimit) || nativeCacheLimit < 1) fail('invalid_limit', 'nativeCacheLimit 必须是正整数');
   const validation = validateBatchRequests(index, requests, inputOptions);
   if (inputOptions.repository !== undefined) verifyRepository(index, inputOptions.repository);
   const repositories = new Set();
@@ -571,7 +582,7 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
   }
   if (repositories.size > 1) fail('repository_mismatch', '批量请求混用了不同源码仓库');
   const context = { snapshotId: validation.expectedSnapshot, repositoryVerified: true,
-    sourceCache: new Map(), symbolCache: new Map(), relationResults: new Map(), indirectResults: new Map(), filesCache: { value: null }, nativeCache: new Map(),
+    sourceCache: new Map(), symbolCache: new Map(), relationResults: new Map(), indirectResults: new Map(), fallbackResults: new Map(), filesCache: { value: null }, nativeCache: new Map(), nativeCacheLimit,
     signal: inputOptions.signal || null, timeoutMs: null, deadline: null, queryStats: null };
   const started = performance.now();
   const results = [];
@@ -609,13 +620,16 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
             source_read_ms: context.queryStats.sourceReadMs || 0, source_fact_build_ms: context.queryStats.sourceFactBuildMs || 0 } },
         resource: { nodes_visited: context.queryStats.nodesVisited || 0, relations_visited: context.queryStats.relationsVisited || 0,
           related_source_ranges: result?.related_source_ranges?.length || 0, unresolved: result?.unresolved?.length || 0,
-          native_queries: context.queryStats.nativeQueryCount || 0, sql_relation_rows: context.queryStats.sqlRelationRows || 0,
+          native_queries: context.queryStats.nativeQueryCount || 0, native_cache_hits: context.queryStats.nativeCacheHits || 0,
+          native_cache_misses: context.queryStats.nativeCacheMisses || 0, native_cache_evictions: context.queryStats.nativeCacheEvictions || 0,
+          sql_relation_rows: context.queryStats.sqlRelationRows || 0,
           native_relation_rows: context.queryStats.nativeRelationRows || 0, source_reads: context.queryStats.sourceReadCount || 0,
           source_read_bytes: context.queryStats.sourceReadBytes || 0, source_scan_files: context.queryStats.sourceScanFiles || 0,
           source_scan_bytes: context.queryStats.sourceScanBytes || 0 },
         cache: { source_hits: context.queryStats.sourceCacheHits || 0, source_misses: context.queryStats.sourceCacheMisses || 0,
           symbol_hits: context.queryStats.symbolCacheHits || 0, symbol_misses: context.queryStats.symbolCacheMisses || 0,
           indirect_hits: context.queryStats.indirectCacheHits || 0, indirect_misses: context.queryStats.indirectCacheMisses || 0,
+          fallback_hits: context.queryStats.fallbackCacheHits || 0, fallback_misses: context.queryStats.fallbackCacheMisses || 0,
           relation_symbol_hits: context.queryStats.relationSymbolCacheHits || 0, relation_symbol_misses: context.queryStats.relationSymbolCacheMisses || 0,
           relation_hits: (context.queryStats.relationCacheHits || 0) + (context.queryStats.relationQueryCacheHits || 0),
           relation_misses: (context.queryStats.relationCacheMisses || 0) + (context.queryStats.relationQueryCacheMisses || 0) },
@@ -630,6 +644,7 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
     context.sourceCache.clear();
     context.symbolCache.clear();
     context.relationResults.clear();
+    context.fallbackResults.clear();
     context.indirectResults.clear();
     context.filesCache.value = null;
     context.filesCache.sourceFacts = null;
@@ -640,10 +655,12 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
   const sum = (selector) => results.reduce((total, row) => total + selector(row), 0);
   return { results, source_ref: { snapshotId: validation.expectedSnapshot, revision: index.manifest.git?.revision || null,
     repositoryId: index.manifest.repositoryId, indexVersion: validation.expectedIndexVersion, parserVersion: validation.expectedParserVersion },
-    metrics: { total_ms: performance.now() - started, query_count: results.length,
+    metrics: { total_ms: performance.now() - started, query_count: results.length, native_cache_limit: nativeCacheLimit,
       cancelled: Boolean(inputOptions.signal?.aborted),
       resource_totals: { nodes_visited: sum((row) => row.resource.nodes_visited), relations_visited: sum((row) => row.resource.relations_visited),
-        native_queries: sum((row) => row.resource.native_queries), source_reads: sum((row) => row.resource.source_reads),
+        native_queries: sum((row) => row.resource.native_queries), native_cache_hits: sum((row) => row.resource.native_cache_hits),
+        native_cache_misses: sum((row) => row.resource.native_cache_misses), native_cache_evictions: sum((row) => row.resource.native_cache_evictions),
+        source_reads: sum((row) => row.resource.source_reads),
         source_scan_files: sum((row) => row.resource.source_scan_files), source_scan_bytes: sum((row) => row.resource.source_scan_bytes) },
       phase_totals_ms: { entry_resolution: sum((row) => row.timing.phases.entry_resolution_ms), traversal: sum((row) => row.timing.phases.traversal_ms),
         fallback: sum((row) => row.timing.phases.fallback_ms), indirect_target: sum((row) => row.timing.phases.indirect_target_ms),

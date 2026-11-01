@@ -27,7 +27,7 @@ function usage() {
   inspect   --store PATH [--repo-id ID]
   query     --store PATH --query TEXT [--metadata-only] [--mode auto|symbol|content] [--llm --provider NAME --model NAME]
   ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--snapshot-id ID] [--repo-id ID] [--json]
-  ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--repo-id ID] [--metrics-output PATH] [--json]
+  ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--native-cache-limit N] [--repo-id ID] [--metrics-output PATH] [--json]
   export    --store PATH --output PATH [--repo-id ID]
   benchmark --repo PATH --store PATH --questions FILE [--output FILE] [--force]
 `);
@@ -84,7 +84,7 @@ try {
     let report;
     try {
       report = querySourceRangesBatch(index, requests, { repository: options.repository, snapshotId: options.snapshotid,
-        timeoutMs: options.timeoutms === undefined ? undefined : Number(options.timeoutms), signal: controller.signal });
+        timeoutMs: options.timeoutms === undefined ? undefined : Number(options.timeoutms), nativeCacheLimit: options.nativecachelimit === undefined ? undefined : Number(options.nativecachelimit), signal: controller.signal });
     } finally {
       process.removeListener('SIGINT', onInterrupt);
       index.close();
