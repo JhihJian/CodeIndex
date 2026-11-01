@@ -34,9 +34,18 @@ export function attachRelations(index, options = {}) {
     if (!cache.has(key)) {
       queryContext?.queryStats && (queryContext.queryStats.relationCacheMisses = (queryContext.queryStats.relationCacheMisses || 0) + 1);
       nativeTools ||= resolveNativeTools({ cscope: options.cscope, needsCtags: false });
-      const response = queryCscope({ snapshotDir: index.snapshotDir, treeRoot: path.join(index.snapshotDir, 'tree'),
-        name: name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), mode, tools: nativeTools, limit: maxRelations,
-        timeoutMs: remainingQueryTimeout(queryContext) });
+      const nativeStarted = performance.now();
+      let response;
+      try {
+        response = queryCscope({ snapshotDir: index.snapshotDir, treeRoot: path.join(index.snapshotDir, 'tree'),
+          name: name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), mode, tools: nativeTools, limit: maxRelations,
+          timeoutMs: remainingQueryTimeout(queryContext) });
+      } finally {
+        if (queryContext?.queryStats) {
+          queryContext.queryStats.nativeQueryCount = (queryContext.queryStats.nativeQueryCount || 0) + 1;
+          queryContext.queryStats.nativeQueryMs = (queryContext.queryStats.nativeQueryMs || 0) + performance.now() - nativeStarted;
+        }
+      }
       if (cache.size >= 32) cache.delete(cache.keys().next().value);
       cache.set(key, response);
     } else {
@@ -151,9 +160,17 @@ export function attachRelations(index, options = {}) {
     }
     queryContext?.queryStats && (queryContext.queryStats.relationQueryCacheMisses = (queryContext.queryStats.relationQueryCacheMisses || 0) + 1);
     const beforeNotices = notices.length;
+    const relationStarted = performance.now();
     const source = index.getSymbol(id);
     if (!source) return [];
-    const rows = limited([...index.getRawRelationsForSource(id, types).map(resolved), ...nativeOutgoing(source, types, queryContext)]);
+    const stored = index.getRawRelationsForSource(id, types).map(resolved);
+    const relationRows = nativeOutgoing(source, types, queryContext);
+    const rows = limited([...stored, ...relationRows]);
+    if (queryContext?.queryStats) {
+      queryContext.queryStats.relationAssemblyMs = (queryContext.queryStats.relationAssemblyMs || 0) + performance.now() - relationStarted;
+      queryContext.queryStats.sqlRelationRows = (queryContext.queryStats.sqlRelationRows || 0) + stored.length;
+      queryContext.queryStats.nativeRelationRows = (queryContext.queryStats.nativeRelationRows || 0) + relationRows.length;
+    }
     queryContext?.relationResults?.set(relationKey, { rows, notices: notices.slice(beforeNotices) });
     return rows;
   };

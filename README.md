@@ -40,7 +40,7 @@ node bin/codeindex.js ranges-batch --store /path/to/index \
 node bin/codeindex.js update --repo /path/to/repository --store /path/to/index --progress
 ```
 
-`ranges-batch` 每行读取一个包含 `query_id`、`entry_id`、`attempt`、`entry`、`repository`、`snapshot_id` 的 JSON 对象，输出严格一一对应的 JSONL 结果。库接口 `querySourceRangesBatch(index, requests, options)` 返回 `{ results, source_ref, metrics }`。批次会固定并校验仓库、源码快照、索引版本和解析器版本，在同一批次内复用已重新校验的源码、符号和原生关系缓存；每行仍保留独立的 `query_id`、完整 `related_source_ranges`/`unresolved`、错误码、退出码、缓存、查询/序列化/错误耗时及资源计量。`AbortSignal` 可取消批量执行，行级 `timeout_ms` 或 `timeoutMs` 可限制单条查询。不同快照或仓库会在批次校验阶段拒绝。当前批量执行是单进程有界串行调度，性能加速必须以实际基准结果为准。
+`ranges-batch` 每行读取一个包含 `query_id`、`entry_id`、`attempt`、`entry`、`repository`、`snapshot_id` 的 JSON 对象，输出严格一一对应的 JSONL 结果。库接口 `querySourceRangesBatch(index, requests, options)` 返回 `{ results, source_ref, metrics }`。批次会固定并校验仓库、源码快照、索引版本和解析器版本，在同一批次内复用已重新校验的源码、符号和原生关系缓存；每行仍保留独立的 `query_id`、完整 `related_source_ranges`/`unresolved`、错误码、退出码、缓存、查询/序列化/错误耗时及资源计量。`timing.phases` 进一步记录入口解析、遍历、fallback、间接目标推断、关系组装、Cscope 和源码读取耗时；`resource` 记录原生查询、源码读取及全仓库扫描文件/字节数。`AbortSignal` 可取消批量执行，行级 `timeout_ms` 或 `timeoutMs` 可限制单条查询。不同快照或仓库会在批次校验阶段拒绝。当前批量执行是单进程有界串行调度，性能加速必须以实际基准结果为准。
 
 `ranges` 输出入口下游按文件聚合的闭区间源码范围、无法继续解析的调用点，以及绑定的快照、提交和索引版本。`--entry` 接受包含 `repository` 与 `entry` 的 JSON，也接受只包含入口对象的 JSON；入口至少提供 `path`、`symbol` 或 `line` 中的必要字段。可用 `maxDepth` 和 `maxNodes` 限制遍历，提供 `repository` 时会校验当前源码是否仍与索引快照一致。
 

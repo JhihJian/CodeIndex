@@ -44,7 +44,7 @@ C/C++ 调用与引用通过 Cscope 按需查询。Python/JS/TS 调用、导入�
 
 入口下游范围查询使用 `ranges` 命令或 `querySourceRanges()`。入口可用仓库相对路径、函数名和行号定位；目标唯一时递归沿调用关系展开，并按文件合并相关函数的最小起止行。结果固定绑定 `snapshotId`、Git revision 和索引版本。同一文件指针赋值或注册调用只有在目标函数能由当前索引唯一确认时才继续追踪，否则在 `unresolved` 中保留调用位置和原因。循环、递归深度、节点数和关系截断都会停止继续展开并留下边界信息。
 
-批量范围查询使用 `querySourceRangesBatch(index, requests, options)` 或 `ranges-batch` CLI。批次加载一个已发布索引，并校验所有请求的仓库、`snapshot_id`、索引版本和解析器版本一致。每个请求必须有唯一 `query_id` 和 `entry_id`，输出行按输入顺序保留 `attempt`、规范化 `request`、`source_ref`、完整范围与 unresolved、`status`、`error_code`、`exit_code`、缓存命中、查询/缓存等待/序列化/错误耗时和资源计量。一个入口不存在、超时或执行错误不会影响其他行。`AbortSignal` 会将已取消及尚未开始的请求标记为 `cancelled`，`timeout_ms`/`timeoutMs` 在单条查询遍历中检查截止时间。批次缓存只在当前调用期间存活，源码命中仍核对索引文件路径、字节数、摘要和源码摘要，不能跨源码快照共享。CLI 用法如下：
+批量范围查询使用 `querySourceRangesBatch(index, requests, options)` 或 `ranges-batch` CLI。批次加载一个已发布索引，并校验所有请求的仓库、`snapshot_id`、索引版本和解析器版本一致。每个请求必须有唯一 `query_id` 和 `entry_id`，输出行按输入顺序保留 `attempt`、规范化 `request`、`source_ref`、完整范围与 unresolved、`status`、`error_code`、`exit_code`、缓存命中、查询/缓存等待/序列化/错误耗时和资源计量。`timing.phases` 还拆分入口解析、遍历、fallback、间接目标推断、关系组装、原生 Cscope 和源码读取成本；`resource` 记录原生查询次数、源码读取次数及全仓库扫描的文件数和字节数。一个入口不存在、超时或执行错误不会影响其他行。`AbortSignal` 会将已取消及尚未开始的请求标记为 `cancelled`，`timeout_ms`/`timeoutMs` 在单条查询遍历中检查截止时间。批次缓存只在当前调用期间存活，源码命中仍核对索引文件路径、字节数、摘要和源码摘要，不能跨源码快照共享。CLI 用法如下：
 
 ```bash
 node bin/codeindex.js ranges-batch --store /path/to/index \

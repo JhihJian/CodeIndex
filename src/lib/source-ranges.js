@@ -145,10 +145,14 @@ function sourceFor(index, filePath, cache, context) {
   const file = index.getFile(filePath);
   if (!file) return null;
   const sourcePath = path.join(index.snapshotDir, 'source', file.digest);
+  const readStarted = performance.now();
   const body = fs.readFileSync(sourcePath);
   const actual = hashBytes(body);
   if (actual !== file.digest) throw new Error(`source-digest:${filePath}`);
   const source = body.toString('utf8');
+  count(context, 'sourceReadCount');
+  count(context, 'sourceReadBytes', body.byteLength);
+  count(context, 'sourceReadMs', performance.now() - readStarted);
   const result = { file, source };
   cache.set(key, result);
   return result;
@@ -207,8 +211,10 @@ function pointerAssignments(index, relation, sourceCache, filesCache, context) {
   const assignmentPattern = /([A-Za-z_$][\w$]*(?:(?:\s*\[[^\]\n]+\])|(?:\s*(?:\.|->)\s*[A-Za-z_$][\w$]*))*)\s*=\s*&?\s*([A-Za-z_$][\w$]*)\b/g;
   for (const file of filesCache.value || (filesCache.value = sourceFiles(index))) {
     checkExecution(context);
+    count(context, 'sourceScanFiles');
     const source = sourceFor(index, file.path, sourceCache, context);
     if (!source) continue;
+    count(context, 'sourceScanBytes', Buffer.byteLength(source.source, 'utf8'));
     for (const match of source.source.matchAll(assignmentPattern)) {
       const left = assignmentShape(match[1]);
       if (!left || left.base !== target.base
@@ -259,8 +265,10 @@ function registeredTargets(index, relation, sourceCache, filesCache, context) {
   };
   for (const file of filesCache.value || (filesCache.value = sourceFiles(index))) {
     checkExecution(context);
+    count(context, 'sourceScanFiles');
     const source = sourceFor(index, file.path, sourceCache, context);
     if (!source) continue;
+    count(context, 'sourceScanBytes', Buffer.byteLength(source.source, 'utf8'));
     for (const match of source.source.matchAll(registrationCall)) {
       for (const identifier of match[1].matchAll(/\b[A-Za-z_$][\w$]*\b/gu)) {
         const functions = uniqueFunctions(identifier[0]);
@@ -405,12 +413,15 @@ export function querySourceRanges(index, request = {}, internal = {}) {
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 0) fail('invalid_limit', 'maxDepth 必须是非负整数');
   if (!Number.isSafeInteger(maxNodes) || maxNodes < 1) fail('invalid_limit', 'maxNodes 必须是正整数');
   index.beginQuery?.();
+  const entryStarted = performance.now();
   const entry = resolveEntry(index, input.entry, context);
+  count(context, 'entryResolutionMs', performance.now() - entryStarted);
   const locations = new Map();
   const symbols = new Map([[entry.symbolId, entry]]);
   const visited = new Set([entry.symbolId]);
   const queue = [{ symbol: entry, depth: 0 }];
   const unresolvedRows = new Map();
+  const traversalStarted = performance.now();
   const sourceCache = context?.sourceCache || new Map();
   const filesCache = context?.filesCache || { value: null };
   addLocation(locations, entry);
@@ -423,20 +434,27 @@ export function querySourceRanges(index, request = {}, internal = {}) {
     checkExecution(context);
     const current = queue.shift();
     count(context, 'nodesVisited');
+    const fallbackStarted = performance.now();
+    const fallback = fallbackCalls(index, current.symbol, sourceCache, context);
+    count(context, 'fallbackMs', performance.now() - fallbackStarted);
     const relations = mergeRelations([
       ...index.getRelationsForSource(current.symbol.symbolId, ['calls'], context),
-      ...fallbackCalls(index, current.symbol, sourceCache, context),
+      ...fallback,
     ]).sort(relationSort);
     count(context, 'relationsVisited', relations.length);
     for (const relation of relations) {
       checkExecution(context);
       addLocation(locations, null, relation);
       let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
+      const inferenceStarted = performance.now();
       const inferred = indirectTargets(index, relation, sourceCache, filesCache, context);
+      count(context, 'indirectTargetMs', performance.now() - inferenceStarted);
       if (inferred.length) targets.push(...inferred);
       targets = [...new Map(targets.map((target) => [target.symbolId, target])).values()];
       if (!targets.length) {
+        const reasonStarted = performance.now();
         addUnresolved(relation, indirectReason(index, relation, sourceCache, filesCache, context));
+        count(context, 'indirectReasonMs', performance.now() - reasonStarted);
         continue;
       }
       for (const target of targets) {
@@ -462,6 +480,7 @@ export function querySourceRanges(index, request = {}, internal = {}) {
       }
     }
   }
+  count(context, 'traversalMs', performance.now() - traversalStarted);
 
   for (const notice of index.queryNotices?.() || []) {
     const marker = { path: entry.path, start_line: entry.sourceSpan.startLine, end_line: entry.sourceSpan.startLine,
@@ -583,9 +602,18 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
         status: error ? (error.code === 'cancelled' || isTimeoutError(error) ? 'failed' : 'error') : 'success',
         error_code: error ? (error.code || 'query_failed') : null, exit_code: error ? 1 : 0,
         duration_ms: Math.round(performance.now() - queryStarted),
-        timing: { query_execution_ms: queryExecutionMs, cache_wait_ms: 0, error_ms: error ? queryExecutionMs : 0, serialization_ms: 0 },
+        timing: { query_execution_ms: queryExecutionMs, cache_wait_ms: 0, error_ms: error ? queryExecutionMs : 0, serialization_ms: 0,
+          phases: { entry_resolution_ms: context.queryStats.entryResolutionMs || 0,
+            traversal_ms: context.queryStats.traversalMs || 0, fallback_ms: context.queryStats.fallbackMs || 0,
+            indirect_target_ms: context.queryStats.indirectTargetMs || 0, indirect_reason_ms: context.queryStats.indirectReasonMs || 0,
+            relation_assembly_ms: context.queryStats.relationAssemblyMs || 0, native_query_ms: context.queryStats.nativeQueryMs || 0,
+            source_read_ms: context.queryStats.sourceReadMs || 0 } },
         resource: { nodes_visited: context.queryStats.nodesVisited || 0, relations_visited: context.queryStats.relationsVisited || 0,
-          related_source_ranges: result?.related_source_ranges?.length || 0, unresolved: result?.unresolved?.length || 0 },
+          related_source_ranges: result?.related_source_ranges?.length || 0, unresolved: result?.unresolved?.length || 0,
+          native_queries: context.queryStats.nativeQueryCount || 0, sql_relation_rows: context.queryStats.sqlRelationRows || 0,
+          native_relation_rows: context.queryStats.nativeRelationRows || 0, source_reads: context.queryStats.sourceReadCount || 0,
+          source_read_bytes: context.queryStats.sourceReadBytes || 0, source_scan_files: context.queryStats.sourceScanFiles || 0,
+          source_scan_bytes: context.queryStats.sourceScanBytes || 0 },
         cache: { source_hits: context.queryStats.sourceCacheHits || 0, source_misses: context.queryStats.sourceCacheMisses || 0,
           symbol_hits: context.queryStats.symbolCacheHits || 0, symbol_misses: context.queryStats.symbolCacheMisses || 0,
           relation_hits: (context.queryStats.relationCacheHits || 0) + (context.queryStats.relationQueryCacheHits || 0),
@@ -606,8 +634,16 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
     context.nativeCache.clear();
     context.queryStats = null;
   }
+  const sum = (selector) => results.reduce((total, row) => total + selector(row), 0);
   return { results, source_ref: { snapshotId: validation.expectedSnapshot, revision: index.manifest.git?.revision || null,
     repositoryId: index.manifest.repositoryId, indexVersion: validation.expectedIndexVersion, parserVersion: validation.expectedParserVersion },
     metrics: { total_ms: performance.now() - started, query_count: results.length,
-      cancelled: Boolean(inputOptions.signal?.aborted) } };
+      cancelled: Boolean(inputOptions.signal?.aborted),
+      resource_totals: { nodes_visited: sum((row) => row.resource.nodes_visited), relations_visited: sum((row) => row.resource.relations_visited),
+        native_queries: sum((row) => row.resource.native_queries), source_reads: sum((row) => row.resource.source_reads),
+        source_scan_files: sum((row) => row.resource.source_scan_files), source_scan_bytes: sum((row) => row.resource.source_scan_bytes) },
+      phase_totals_ms: { entry_resolution: sum((row) => row.timing.phases.entry_resolution_ms), traversal: sum((row) => row.timing.phases.traversal_ms),
+        fallback: sum((row) => row.timing.phases.fallback_ms), indirect_target: sum((row) => row.timing.phases.indirect_target_ms),
+        indirect_reason: sum((row) => row.timing.phases.indirect_reason_ms), relation_assembly: sum((row) => row.timing.phases.relation_assembly_ms),
+        native_query: sum((row) => row.timing.phases.native_query_ms), source_read: sum((row) => row.timing.phases.source_read_ms) } } };
 }
