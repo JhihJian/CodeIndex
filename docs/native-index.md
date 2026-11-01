@@ -54,6 +54,15 @@ node bin/codeindex.js ranges-batch --store /path/to/index \
 
 批量执行当前为单进程有界串行调度。缓存复用、耗时和资源表现必须以实际输入集的冷启动/热启动测量为准，不能从接口设计推导固定加速。
 
+性能对照可使用 `benchmarks/compare-ranges-batch.mjs`。它会逐条比较两个 JSONL 输出的请求身份、状态、错误、快照引用、完整范围和 unresolved，并根据两个 metrics 文件验证实际耗时降幅。例如：
+
+```bash
+node benchmarks/compare-ranges-batch.mjs \
+  --baseline-output baseline.jsonl --optimized-output optimized.jsonl \
+  --baseline-metrics baseline-metrics.json --optimized-metrics optimized-metrics.json \
+  --min-improvement 0.5
+```
+
 `--metadata-only` 读取查询数据库和必要的原生交叉引用产物。源码证据阶段按需读取 blob，验证 SHA-256，再按预算裁剪。输出 `startByte/endByte` 对应实际返回的 UTF-8 内容，默认最多 60 行。正文证据通过 FTS 实际高亮位置定位，`match` 保存完整匹配范围，超出行预算时 `truncated=true`。Ctags 位置以源码行为粒度；Python/JS/TS 解析器统一提供 UTF-16 列，由构建器转换为 UTF-8 字节。
 
 `stats.relations` 只统计 SQL 关系。`native.files` 是 C/C++ 主要输入数，`native.indexedFiles` 是 Cscope 实际文件数。Cscope 允许沿已保存文件白名单内的 include 扩展；统计交叉引用范围时应使用实际文件数。

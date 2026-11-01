@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { hashText } from './hash.js';
+import { hashText, stableJson } from './hash.js';
 import { resolveNativeTools, queryCscope } from './native-tools.js';
 
 const FUNCTIONS = ['function', 'async_function', 'method'];
@@ -19,6 +19,18 @@ export function attachRelations(index, options = {}) {
   function moduleFor(file) {
     const row = file && statementModules.get(file.internalId);
     return row ? index.getSymbol(row.id) : null;
+  }
+  function findSymbols(query, queryContext = null) {
+    if (!queryContext?.symbolCache) return index.findSymbols(query);
+    const key = `${queryContext.snapshotId}:${stableJson({ mode: 'symbols', query })}`;
+    if (queryContext.symbolCache.has(key)) {
+      queryContext.queryStats && (queryContext.queryStats.relationSymbolCacheHits = (queryContext.queryStats.relationSymbolCacheHits || 0) + 1);
+      return queryContext.symbolCache.get(key);
+    }
+    queryContext.queryStats && (queryContext.queryStats.relationSymbolCacheMisses = (queryContext.queryStats.relationSymbolCacheMisses || 0) + 1);
+    const result = index.findSymbols(query);
+    queryContext.symbolCache.set(key, result);
+    return result;
   }
   function remainingQueryTimeout(queryContext) {
     if (!queryContext?.deadline) return undefined;
@@ -56,7 +68,7 @@ export function attachRelations(index, options = {}) {
     return response.rows;
   }
   function unique(items) { return items.length === 1 ? items[0] : null; }
-  function targetFor(raw, source) {
+  function targetFor(raw, source, queryContext = null) {
     if (['imports', 'includes'].includes(raw.type)) {
       const modulePath = raw.target_module_path || raw.target_name;
       const paths = [modulePath];
@@ -75,7 +87,7 @@ export function attachRelations(index, options = {}) {
     const namePrefix = qualified.slice(0, -(name.length + 1));
     const qualifiedSuffix = qualified.includes('.') && !/^(self|this|super)\./.test(qualified) ? qualified : undefined;
     const languages = isNative(source) ? ['c', 'cpp'] : source?.language === 'python' ? ['python'] : ['javascript', 'typescript'];
-    const sameFile = index.findSymbols({ name, path: source?.path, kinds, qualifiedSuffix, languages, limit: 64 });
+    const sameFile = findSymbols({ name, path: source?.path, kinds, qualifiedSuffix, languages, limit: 64 }, queryContext);
     if (!qualifiedSuffix && source?.scope) {
       const sameScope = sameFile.filter((symbol) => symbol.scope === source.scope || symbol.scope === source.qualifiedName);
       if (sameScope.length === 1) return sameScope[0];
@@ -84,16 +96,16 @@ export function attachRelations(index, options = {}) {
     if (qualifiedSuffix && source && !isNative(source)) {
       for (const base of [namePrefix.replaceAll('.', '/'), path.posix.join(path.posix.dirname(source.path), namePrefix.replaceAll('.', '/'))]) {
         for (const extension of ['.py', '.js', '.ts', '/__init__.py']) {
-          const matching = index.findSymbols({ name, path: base + extension, kinds, languages, limit: 2 });
+          const matching = findSymbols({ name, path: base + extension, kinds, languages, limit: 2 }, queryContext);
           if (matching.length) return unique(matching);
         }
       }
     }
-    return unique(index.findSymbols({ name, kinds, qualifiedSuffix, languages, limit: 2 }));
+    return unique(findSymbols({ name, kinds, qualifiedSuffix, languages, limit: 2 }, queryContext));
   }
-  function resolved(raw) {
+  function resolved(raw, queryContext = null) {
     const source = index.getSymbol(raw.source_id);
-    const target = source && targetFor(raw, source);
+    const target = source && targetFor(raw, source, queryContext);
     return { ...raw, target_id: target?.symbolId || null,
       status: target ? 'resolved' : 'unresolved', confidence: target ? 0.8 : 0, origin: 'parser' };
   }
@@ -110,9 +122,9 @@ export function attachRelations(index, options = {}) {
       start_byte: offsets.readUInt32LE((row.line - 1) * 4),
       end_byte: offsets.readUInt32LE(row.line * 4) - (row.line < record.line_count ? 1 : 0), blob_digest: file.digest };
   }
-  function sourceAt(row) {
-    const found = index.findSymbols({ path: row.path, name: row.peer === '<global>' ? undefined : row.peer,
-      line: row.line, kinds: FUNCTIONS, limit: 2 });
+  function sourceAt(row, queryContext = null) {
+    const found = findSymbols({ path: row.path, name: row.peer === '<global>' ? undefined : row.peer,
+      line: row.line, kinds: FUNCTIONS, limit: 2 }, queryContext);
     return unique(found) || (row.peer === '<global>' ? moduleFor(index.getFile(row.path)) : null);
   }
   function nativeOutgoing(source, types, queryContext = null) {
@@ -120,10 +132,10 @@ export function attachRelations(index, options = {}) {
     const result = [];
     for (const row of nativeRows(source.name, 'callees', queryContext)) {
       if (row.path !== source.path || row.line < source.sourceSpan.startLine || row.line > source.sourceSpan.endLine) continue;
-      const macros = index.findSymbols({ name: row.peer, path: row.path, kinds: ['macro'], limit: 2 });
+      const macros = findSymbols({ name: row.peer, path: row.path, kinds: ['macro'], limit: 2 }, queryContext);
       const type = macros.length ? 'references' : 'calls';
       if (!types.includes(type)) continue;
-      const target = macros.length ? unique(macros) : targetFor({ type, target_name: row.peer, target_leaf: row.peer }, source);
+      const target = macros.length ? unique(macros) : targetFor({ type, target_name: row.peer, target_leaf: row.peer }, source, queryContext);
       result.push(callsite(row, source, type, row.peer, target));
     }
     return result;
@@ -136,9 +148,9 @@ export function attachRelations(index, options = {}) {
     const result = [];
     for (const row of nativeRows(target.name, mode, queryContext)) {
       if (type === 'references' && row.path === target.path && row.line === target.sourceSpan.startLine) continue;
-      const source = sourceAt(row);
+      const source = sourceAt(row, queryContext);
       if (!source) continue;
-      const selected = targetFor({ type, target_name: target.name, target_leaf: target.name }, source);
+      const selected = targetFor({ type, target_name: target.name, target_leaf: target.name }, source, queryContext);
       if (selected && selected.symbolId !== target.symbolId) continue;
       result.push(callsite(row, source, type, target.name, selected));
     }
@@ -163,7 +175,7 @@ export function attachRelations(index, options = {}) {
     const relationStarted = performance.now();
     const source = index.getSymbol(id);
     if (!source) return [];
-    const stored = index.getRawRelationsForSource(id, types).map(resolved);
+    const stored = index.getRawRelationsForSource(id, types).map((row) => resolved(row, queryContext));
     const relationRows = nativeOutgoing(source, types, queryContext);
     const rows = limited([...stored, ...relationRows]);
     if (queryContext?.queryStats) {
@@ -182,7 +194,7 @@ export function attachRelations(index, options = {}) {
       ? index.getRawRelationsForModule(modulePaths, types)
       : index.getRawRelationsForTargetLeaf(target.name, types);
     if (raw.length >= 4097) notices.push('SQL 关系候选超过 4096 条，当前结果可能不完整。');
-    const stored = raw.map(resolved).filter((row) => row.target_id === target.symbolId);
+    const stored = raw.map((row) => resolved(row, queryContext)).filter((row) => row.target_id === target.symbolId);
     return limited([...stored, ...nativeIncoming(target, types, queryContext)]);
   };
   index.getRelationsForSymbols = (ids) => limited(ids.flatMap((id) => [
