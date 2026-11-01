@@ -59,11 +59,25 @@ STORE="${XDG_CACHE_HOME:-$HOME/.cache}/codeindex/$REPO_KEY"
 
 `ranges` 按文件返回入口下游的闭区间源码范围、确认关联的函数名、无法继续解析的调用点和 `source_ref`。入口必须能由 path、symbol、line 唯一定位；相同文件、索引版本和入口输入应得到稳定结果。提供 repository 时会检查当前源码是否仍与索引快照一致。C/C++ 的简单函数指针赋值和注册调用只有在目标函数唯一确认时才会继续追踪。
 
+同一源码快照需要查询多个入口时，优先使用 `ranges-batch`，不要为每个入口分别启动 `ranges` 进程。每条 JSONL 请求必须包含唯一的 `query_id`、`entry_id`、`attempt` 和 `entry`，并携带或由 CLI 统一补充 `repository`；同时固定 `snapshot_id`、`index_version` 和 `parser_version`。入口位置回退属于新的独立请求，例如声明位置失败后用实现位置重查，不能覆盖原请求。批量结果按 `query_id` 一一对应保存，每条保留 `status`、`error_code`、`exit_code`、`source_ref`、完整 `related_source_ranges`、`unresolved`、`limitations`、缓存计数、阶段耗时和资源计量。单条入口不存在、超时、取消或工具错误不能中止同批次其他请求。
+
+```bash
+# requests.jsonl 每行一个入口查询或独立回退尝试
+"${CLI[@]}" ranges-batch --store "$STORE" \
+  --requests /absolute/path/to/requests.jsonl \
+  --output /absolute/path/to/results.jsonl \
+  --repository "$REPO" \
+  --metrics-output /absolute/path/to/metrics.json
+```
+
+`ranges-batch` 在批次开始时校验仓库、源码快照、索引版本和解析器版本，在批次内复用源码、符号、关系和间接目标缓存。它当前是单进程有界串行执行，不能通过外层 `Promise.all` 假定查询会并行。需要库调用时使用 `querySourceRangesBatch(index, requests, options)`，并在完成后关闭 `index`。同一批次的缓存只服务当前快照，不能跨仓库或跨快照复用。
+
 只需要候选路径时加 `--metadata-only`，然后按需 `read` 当前文件；需要快照证据时保留默认输出。CLI 默认最多返回 6 段、每段最多 60 行源码，候选和关系也有数量限制。按问题逐步缩小阅读范围，保留必要的上下文。
 
 ## 核验证据与完成任务
 
 - 读取 `target`、`candidates`、`relations` 和 `evidence`。关系查询会自动选择目标，同名符号必须核对目标路径与名称。目标选错时继续用源码和语言工具确认，CLI 当前没有按 `symbolId` 指定关系目标的参数。
+- 批量范围查询读取 JSONL 的逐条结果和 metrics。校验 `query_id` 无重复或缺失，`source_ref` 与本次快照一致，失败请求仍保留原始输入、错误码和限制；不要把批量成功或缓存命中直接解释为源码关系已确认。
 - 引用代码时保留路径、行号与 `snapshotId`，需要精确追溯时保留 `blobDigest` 和字节范围。多次查询若 `snapshotId` 不同，重新取得相关证据或明确区分版本。
 - 检查 `coverage`、`uncertainties`、关系的 `status` 和正文证据的 `truncated`。`partial`、`unsupported`、未确定关系与截断都会限制结论。空结果继续通过 `rg`、源码阅读或语言工具核查。
 - 通过 `inspect` 检查 `manifest.skipped` 的路径与原因，区分扫描范围和解析覆盖。固定排除目录、符号链接、超过 5 MiB 的文件及非 UTF-8/含 NUL 文件会被跳过，`coverage.skippedFiles` 仅是计数。
