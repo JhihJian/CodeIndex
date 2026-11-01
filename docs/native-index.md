@@ -44,6 +44,16 @@ C/C++ 调用与引用通过 Cscope 按需查询。Python/JS/TS 调用、导入�
 
 入口下游范围查询使用 `ranges` 命令或 `querySourceRanges()`。入口可用仓库相对路径、函数名和行号定位；目标唯一时递归沿调用关系展开，并按文件合并相关函数的最小起止行。结果固定绑定 `snapshotId`、Git revision 和索引版本。同一文件指针赋值或注册调用只有在目标函数能由当前索引唯一确认时才继续追踪，否则在 `unresolved` 中保留调用位置和原因。循环、递归深度、节点数和关系截断都会停止继续展开并留下边界信息。
 
+批量范围查询使用 `querySourceRangesBatch(index, requests, options)` 或 `ranges-batch` CLI。批次加载一个已发布索引，并校验所有请求的仓库、`snapshot_id`、索引版本和解析器版本一致。每个请求必须有唯一 `query_id` 和 `entry_id`，输出行按输入顺序保留 `attempt`、规范化 `request`、`source_ref`、完整范围与 unresolved、`status`、`error_code`、`exit_code`、缓存命中、查询/缓存等待/序列化/错误耗时和资源计量。一个入口不存在、超时或执行错误不会影响其他行。`AbortSignal` 会将已取消及尚未开始的请求标记为 `cancelled`，`timeout_ms`/`timeoutMs` 在单条查询遍历中检查截止时间。批次缓存只在当前调用期间存活，源码命中仍核对索引文件路径、字节数、摘要和源码摘要，不能跨源码快照共享。CLI 用法如下：
+
+```bash
+node bin/codeindex.js ranges-batch --store /path/to/index \
+  --requests /path/to/ranges-input.jsonl --output /path/to/ranges-output.jsonl \
+  --repository /path/to/repository --metrics-output /path/to/ranges-metrics.json
+```
+
+批量执行当前为单进程有界串行调度。缓存复用、耗时和资源表现必须以实际输入集的冷启动/热启动测量为准，不能从接口设计推导固定加速。
+
 `--metadata-only` 读取查询数据库和必要的原生交叉引用产物。源码证据阶段按需读取 blob，验证 SHA-256，再按预算裁剪。输出 `startByte/endByte` 对应实际返回的 UTF-8 内容，默认最多 60 行。正文证据通过 FTS 实际高亮位置定位，`match` 保存完整匹配范围，超出行预算时 `truncated=true`。Ctags 位置以源码行为粒度；Python/JS/TS 解析器统一提供 UTF-16 列，由构建器转换为 UTF-8 字节。
 
 `stats.relations` 只统计 SQL 关系。`native.files` 是 C/C++ 主要输入数，`native.indexedFiles` 是 Cscope 实际文件数。Cscope 允许沿已保存文件白名单内的 include 扩展；统计交叉引用范围时应使用实际文件数。
@@ -82,6 +92,7 @@ node bin/codeindex.js export --store /path/to/index --output /path/to/empty-audi
 - `test/native-tools.test.js`：真实工具、路径、迁移、倒排损坏、超时和错误诊断。
 - `test/compact-store.test.js`：FTS、稳定身份、增量隔离和偏移。
 - `test/source-ranges.test.js`：入口解析、跨文件下游范围、循环、限制、歧义、过期快照、函数指针、注册关系和 unresolved 边界。
+- `test/source-ranges-batch.test.js`：批量/单条等价、批次缓存、逐条错误隔离、超时、取消和快照混用拒绝。
 - `test/streaming.test.js`：批次消费、失败清理、配置变化及全量/增量一致性。
 - `benchmarks/verify-linux-native.mjs`：Linux C 定位、双向调用、源码摘要和范围核验，`--update` 可执行自动恢复的单文件更新测量。
 

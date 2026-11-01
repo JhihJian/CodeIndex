@@ -22,6 +22,23 @@ function fail(code, message, details = {}) {
   throw new SourceRangeQueryError(code, message, details);
 }
 
+function count(context, key, amount = 1) {
+  if (!context?.queryStats) return;
+  context.queryStats[key] = (context.queryStats[key] || 0) + amount;
+}
+
+function cacheKey(context, value) {
+  return `${context.snapshotId}:${stableJson(value)}`;
+}
+
+function checkExecution(context) {
+  if (!context) return;
+  if (context.signal?.aborted) fail('cancelled', '批量查询已取消');
+  if (context.deadline !== null && performance.now() >= context.deadline) {
+    fail('timeout', `查询超过单条超时限制 ${context.timeoutMs} ms`, { timeoutMs: context.timeoutMs });
+  }
+}
+
 function normalizedPath(value) {
   if (typeof value !== 'string' || !value) return null;
   const candidate = value.replaceAll('\\', '/');
@@ -60,7 +77,21 @@ function entryCandidateDetails(candidates) {
   }));
 }
 
-function resolveEntry(index, entry = {}) {
+function findSymbols(index, query, context) {
+  if (!context) return index.findSymbols(query);
+  const key = cacheKey(context, { mode: 'symbols', query });
+  if (context.symbolCache.has(key)) {
+    count(context, 'symbolCacheHits');
+    return context.symbolCache.get(key);
+  }
+  count(context, 'symbolCacheMisses');
+  const result = index.findSymbols(query);
+  context.symbolCache.set(key, result);
+  return result;
+}
+
+function resolveEntry(index, entry = {}, context) {
+  checkExecution(context);
   if (!entry || typeof entry !== 'object') fail('invalid_entry', 'entry 必须是对象');
   const filePath = entry.path === undefined ? undefined : normalizedPath(entry.path);
   if (entry.path !== undefined && !filePath) fail('invalid_entry', '入口 path 必须是规范化的仓库相对路径');
@@ -83,8 +114,8 @@ function resolveEntry(index, entry = {}) {
     name = parts.at(-1);
     qualifiedSuffix = parts.length > 1 ? normalized : undefined;
   }
-  const candidates = index.findSymbols({ path: filePath, name, line, qualifiedSuffix,
-    kinds: FUNCTION_KINDS, limit: 256 });
+  const candidates = findSymbols(index, { path: filePath, name, line, qualifiedSuffix,
+    kinds: FUNCTION_KINDS, limit: 256 }, context);
   const exact = qualifiedSuffix
     ? candidates.filter((symbol) => normalizedName(symbol.qualifiedName) === qualifiedSuffix)
     : candidates;
@@ -97,8 +128,20 @@ function resolveEntry(index, entry = {}) {
   return exact[0];
 }
 
-function sourceFor(index, filePath, cache) {
-  if (cache.has(filePath)) return cache.get(filePath);
+function sourceFor(index, filePath, cache, context) {
+  const key = context ? cacheKey(context, { mode: 'source', path: filePath }) : filePath;
+  if (cache.has(key)) {
+    const cached = cache.get(key);
+    const currentFile = index.getFile(filePath);
+    if (!currentFile || currentFile.path !== filePath || currentFile.digest !== cached.file.digest
+      || currentFile.bytes !== Buffer.byteLength(cached.source, 'utf8')
+      || hashBytes(Buffer.from(cached.source, 'utf8')) !== currentFile.digest) {
+      throw new Error(`source-digest:${filePath}`);
+    }
+    count(context, 'sourceCacheHits');
+    return cached;
+  }
+  count(context, 'sourceCacheMisses');
   const file = index.getFile(filePath);
   if (!file) return null;
   const sourcePath = path.join(index.snapshotDir, 'source', file.digest);
@@ -107,7 +150,7 @@ function sourceFor(index, filePath, cache) {
   if (actual !== file.digest) throw new Error(`source-digest:${filePath}`);
   const source = body.toString('utf8');
   const result = { file, source };
-  cache.set(filePath, result);
+  cache.set(key, result);
   return result;
 }
 
@@ -120,10 +163,10 @@ function pointerShape(targetName) {
     selector: [...value.matchAll(/\[([^\]\n]+)\]/gu)].map((match) => match[1].replaceAll(/\s+/g, '')).join('|') || null };
 }
 
-function pointerShapeFor(relation, sourceCache, index) {
+function pointerShapeFor(relation, sourceCache, index, context) {
   const direct = pointerShape(relation.target_name);
   if (direct?.property) return direct;
-  const source = sourceFor(index, relation.path, sourceCache);
+  const source = sourceFor(index, relation.path, sourceCache, context);
   if (!source) return direct;
   const lines = source.source.split(/\n/);
   const line = lines[Math.max(0, (relation.start_line || 1) - 1)] || '';
@@ -147,23 +190,24 @@ function lineAt(source, offset) {
   return line;
 }
 
-function functionCandidates(index, name, languages = ['c', 'cpp']) {
+function functionCandidates(index, name, languages = ['c', 'cpp'], context) {
   if (!IDENTIFIER.test(name)) return [];
-  return index.findSymbols({ name, kinds: FUNCTION_KINDS, languages, limit: 128 });
+  return findSymbols(index, { name, kinds: FUNCTION_KINDS, languages, limit: 128 }, context);
 }
 
 function sourceFiles(index) {
   return [...index.iterFiles()].filter((file) => ['c', 'cpp'].includes(file.language)).sort((a, b) => a.path.localeCompare(b.path));
 }
 
-function pointerAssignments(index, relation, sourceCache, filesCache) {
-  const target = pointerShapeFor(relation, sourceCache, index);
+function pointerAssignments(index, relation, sourceCache, filesCache, context) {
+  const target = pointerShapeFor(relation, sourceCache, index, context);
   if (!target) return { assignments: [], reason: '调用目标不是可识别的函数指针表达式' };
   if (!target?.property && !target?.selector) return { assignments: [], reason: '当前索引无法确认该普通标识符是函数指针' };
   const assignments = [];
   const assignmentPattern = /([A-Za-z_$][\w$]*(?:(?:\s*\[[^\]\n]+\])|(?:\s*(?:\.|->)\s*[A-Za-z_$][\w$]*))*)\s*=\s*&?\s*([A-Za-z_$][\w$]*)\b/g;
   for (const file of filesCache.value || (filesCache.value = sourceFiles(index))) {
-    const source = sourceFor(index, file.path, sourceCache);
+    checkExecution(context);
+    const source = sourceFor(index, file.path, sourceCache, context);
     if (!source) continue;
     for (const match of source.source.matchAll(assignmentPattern)) {
       const left = assignmentShape(match[1]);
@@ -179,10 +223,10 @@ function pointerAssignments(index, relation, sourceCache, filesCache) {
   return assignments.length ? { assignments } : { assignments: [], reason: '当前索引未确认该函数指针字段的注册赋值' };
 }
 
-function registrationCandidates(index, relation, sourceCache) {
+function registrationCandidates(index, relation, sourceCache, context) {
   const name = String(relation.target_name || '');
   if (!/(?:register|handler|callback)/iu.test(name) || !IDENTIFIER.test(name)) return { candidates: [], reason: null };
-  const source = sourceFor(index, relation.path, sourceCache);
+  const source = sourceFor(index, relation.path, sourceCache, context);
   if (!source) return { candidates: [], reason: '注册调用所在源码不在当前索引中' };
   const lines = source.source.split(/\n/);
   const start = Math.max(0, (relation.start_line || 1) - 1);
@@ -194,15 +238,15 @@ function registrationCandidates(index, relation, sourceCache) {
   const candidates = [];
   for (const identifier of identifiers) {
     if (excluded.has(identifier)) continue;
-    candidates.push(...functionCandidates(index, identifier));
+    candidates.push(...functionCandidates(index, identifier, ['c', 'cpp'], context));
   }
   const unique = [...new Map(candidates.map((candidate) => [candidate.symbolId, candidate])).values()];
   if (unique.length === 1) return { candidates: unique };
   return { candidates: [], reason: unique.length ? '注册调用中存在多个可能的函数目标' : '注册调用参数没有唯一对应的函数定义' };
 }
 
-function registeredTargets(index, relation, sourceCache, filesCache) {
-  const shape = pointerShapeFor(relation, sourceCache, index);
+function registeredTargets(index, relation, sourceCache, filesCache, context) {
+  const shape = pointerShapeFor(relation, sourceCache, index, context);
   if (shape?.property !== 'func') return [];
   if (filesCache.registeredTargets) return filesCache.registeredTargets;
   const candidatesByName = new Map();
@@ -210,11 +254,12 @@ function registeredTargets(index, relation, sourceCache, filesCache) {
   const registrationCall = /\b[A-Za-z_$][\w$]*(?:register|handler|callback|set_bitmask_protocol_detection|protocol_detection)[A-Za-z_$\d]*\s*\(([\s\S]*?)\)/giu;
   const uniqueFunctions = (name) => {
     if (!IDENTIFIER.test(name)) return [];
-    if (!candidatesByName.has(name)) candidatesByName.set(name, index.findSymbols({ name, kinds: FUNCTION_KINDS, languages: ['c', 'cpp'], limit: 128 }));
+    if (!candidatesByName.has(name)) candidatesByName.set(name, functionCandidates(index, name, ['c', 'cpp'], context));
     return candidatesByName.get(name);
   };
   for (const file of filesCache.value || (filesCache.value = sourceFiles(index))) {
-    const source = sourceFor(index, file.path, sourceCache);
+    checkExecution(context);
+    const source = sourceFor(index, file.path, sourceCache, context);
     if (!source) continue;
     for (const match of source.source.matchAll(registrationCall)) {
       for (const identifier of match[1].matchAll(/\b[A-Za-z_$][\w$]*\b/gu)) {
@@ -229,30 +274,30 @@ function registeredTargets(index, relation, sourceCache, filesCache) {
   return filesCache.registeredTargets;
 }
 
-function indirectTargets(index, relation, sourceCache, filesCache) {
+function indirectTargets(index, relation, sourceCache, filesCache, context) {
   const direct = relation.target_id ? index.getSymbol(relation.target_id) : null;
-  const registered = registrationCandidates(index, relation, sourceCache).candidates;
+  const registered = registrationCandidates(index, relation, sourceCache, context).candidates;
   if (registered.length) return registered;
-  const callbackTargets = registeredTargets(index, relation, sourceCache, filesCache);
+  const callbackTargets = registeredTargets(index, relation, sourceCache, filesCache, context);
   if (callbackTargets.length) return callbackTargets;
   if (direct) return [];
-  const assignments = pointerAssignments(index, relation, sourceCache, filesCache);
+  const assignments = pointerAssignments(index, relation, sourceCache, filesCache, context);
   const symbols = [];
-  for (const assignment of assignments.assignments) symbols.push(...functionCandidates(index, assignment.name));
+  for (const assignment of assignments.assignments) symbols.push(...functionCandidates(index, assignment.name, ['c', 'cpp'], context));
   const unique = [...new Map(symbols.map((symbol) => [symbol.symbolId, symbol])).values()];
   return unique.length === 1 ? unique : [];
 }
 
-function indirectReason(index, relation, sourceCache, filesCache) {
+function indirectReason(index, relation, sourceCache, filesCache, context) {
   const direct = relation.target_id ? index.getSymbol(relation.target_id) : null;
-  const registration = registrationCandidates(index, relation, sourceCache);
+  const registration = registrationCandidates(index, relation, sourceCache, context);
   if (direct) return registration.reason || '注册关系未确认唯一的函数目标';
   if (registration.reason) return registration.reason;
-  const target = pointerShapeFor(relation, sourceCache, index);
-  const assignments = pointerAssignments(index, relation, sourceCache, filesCache);
+  const target = pointerShapeFor(relation, sourceCache, index, context);
+  const assignments = pointerAssignments(index, relation, sourceCache, filesCache, context);
   if (!target?.property && !assignments.assignments.length) return '目标函数不在当前索引中或存在多个定义';
   if (!assignments.assignments.length) return assignments.reason;
-  const symbols = [...new Map(assignments.assignments.flatMap((assignment) => functionCandidates(index, assignment.name))
+  const symbols = [...new Map(assignments.assignments.flatMap((assignment) => functionCandidates(index, assignment.name, ['c', 'cpp'], context))
     .map((symbol) => [symbol.symbolId, symbol])).values()];
   return symbols.length > 1 ? '函数指针赋值对应多个函数定义，无法唯一确认目标' : '函数指针赋值目标不在当前索引中';
 }
@@ -281,9 +326,9 @@ function verifyRepository(index, repository) {
   }
 }
 
-function fallbackCalls(index, symbol, sourceCache) {
+function fallbackCalls(index, symbol, sourceCache, context) {
   if (!['c', 'cpp'].includes(symbol.language)) return [];
-  const source = sourceFor(index, symbol.path, sourceCache)?.source;
+  const source = sourceFor(index, symbol.path, sourceCache, context)?.source;
   if (!source) return [];
   const lines = source.split(/\n/);
   const start = lines.slice(0, Math.max(0, symbol.sourceSpan.startLine - 1)).join('\n').length
@@ -301,7 +346,7 @@ function fallbackCalls(index, symbol, sourceCache) {
   for (const match of sanitized.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/gu)) {
     const name = match[1];
     if (ignored.has(name) || seen.has(`${name}:${match.index}`)) continue;
-    const candidates = index.findSymbols({ name, kinds: FUNCTION_KINDS, languages: ['c', 'cpp'], limit: 128 });
+    const candidates = findSymbols(index, { name, kinds: FUNCTION_KINDS, languages: ['c', 'cpp'], limit: 128 }, context);
     if (candidates.length !== 1) continue;
     seen.add(`${name}:${match.index}`);
     const target = candidates[0];
@@ -340,7 +385,7 @@ function addLocation(locations, symbol, callsite = null) {
   locations.set(pathName, current);
 }
 
-export function querySourceRanges(index, request = {}) {
+export function querySourceRanges(index, request = {}, internal = {}) {
   if (!index?.manifest?.snapshotId) fail('invalid_index', '当前对象不是可查询的 CodeIndex 快照');
   const input = request && typeof request === 'object' ? request : {};
   if (input.snapshotId !== undefined && input.snapshotId !== index.manifest.snapshotId) {
@@ -349,20 +394,25 @@ export function querySourceRanges(index, request = {}) {
   if (input.indexVersion !== undefined && input.indexVersion !== index.manifest.schema) {
     fail('index_version_mismatch', '指定的索引版本与当前索引不一致', { requested: input.indexVersion, actual: index.manifest.schema });
   }
-  verifyRepository(index, input.repository);
+  if (input.parserVersion !== undefined && input.parserVersion !== index.manifest.parserVersion) {
+    fail('parser_version_mismatch', '指定的解析器版本与当前索引不一致', { requested: input.parserVersion, actual: index.manifest.parserVersion });
+  }
+  if (!internal.context?.repositoryVerified) verifyRepository(index, input.repository);
+  const context = internal.context || null;
+  checkExecution(context);
   const maxDepth = input.maxDepth === undefined ? MAX_DEPTH : Number(input.maxDepth);
   const maxNodes = input.maxNodes === undefined ? MAX_NODES : Number(input.maxNodes);
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 0) fail('invalid_limit', 'maxDepth 必须是非负整数');
   if (!Number.isSafeInteger(maxNodes) || maxNodes < 1) fail('invalid_limit', 'maxNodes 必须是正整数');
   index.beginQuery?.();
-  const entry = resolveEntry(index, input.entry);
+  const entry = resolveEntry(index, input.entry, context);
   const locations = new Map();
   const symbols = new Map([[entry.symbolId, entry]]);
   const visited = new Set([entry.symbolId]);
   const queue = [{ symbol: entry, depth: 0 }];
   const unresolvedRows = new Map();
-  const sourceCache = new Map();
-  const filesCache = { value: null };
+  const sourceCache = context?.sourceCache || new Map();
+  const filesCache = context?.filesCache || { value: null };
   addLocation(locations, entry);
 
   const addUnresolved = (relation, reason) => {
@@ -370,19 +420,23 @@ export function querySourceRanges(index, request = {}) {
     unresolvedRows.set(`${item.path}:${item.line}:${item.symbol}:${item.reason}`, item);
   };
   while (queue.length) {
+    checkExecution(context);
     const current = queue.shift();
+    count(context, 'nodesVisited');
     const relations = mergeRelations([
-      ...index.getRelationsForSource(current.symbol.symbolId, ['calls']),
-      ...fallbackCalls(index, current.symbol, sourceCache),
+      ...index.getRelationsForSource(current.symbol.symbolId, ['calls'], context),
+      ...fallbackCalls(index, current.symbol, sourceCache, context),
     ]).sort(relationSort);
+    count(context, 'relationsVisited', relations.length);
     for (const relation of relations) {
+      checkExecution(context);
       addLocation(locations, null, relation);
       let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
-      const inferred = indirectTargets(index, relation, sourceCache, filesCache);
+      const inferred = indirectTargets(index, relation, sourceCache, filesCache, context);
       if (inferred.length) targets.push(...inferred);
       targets = [...new Map(targets.map((target) => [target.symbolId, target])).values()];
       if (!targets.length) {
-        addUnresolved(relation, indirectReason(index, relation, sourceCache, filesCache));
+        addUnresolved(relation, indirectReason(index, relation, sourceCache, filesCache, context));
         continue;
       }
       for (const target of targets) {
@@ -431,4 +485,129 @@ export function querySourceRanges(index, request = {}) {
     source_ref: { snapshotId: index.manifest.snapshotId, revision: index.manifest.git?.revision || null,
       repositoryId: index.manifest.repositoryId, indexVersion: index.manifest.schema, parserVersion: index.manifest.parserVersion },
   };
+}
+
+function normalizedBatchRequest(row, index) {
+  if (!row || typeof row !== 'object') fail('invalid_batch_request', '批量输入行必须是对象');
+  const nested = row.request && typeof row.request === 'object' ? row.request : row;
+  const queryId = row.query_id ?? row.queryId;
+  const entryId = row.entry_id ?? row.entryId;
+  if (typeof queryId !== 'string' || !queryId) fail('invalid_batch_request', 'query_id 必须是非空字符串');
+  if (typeof entryId !== 'string' || !entryId) fail('invalid_batch_request', 'entry_id 必须是非空字符串', { queryId });
+  const entry = row.entry ?? nested.entry;
+  const repository = row.repository ?? nested.repository;
+  const snapshotId = row.snapshot_id ?? row.snapshotId ?? nested.snapshot_id ?? nested.snapshotId;
+  const indexVersion = row.index_version ?? row.indexVersion ?? nested.index_version ?? nested.indexVersion;
+  const parserVersion = row.parser_version ?? row.parserVersion ?? nested.parser_version ?? nested.parserVersion;
+  const maxDepth = row.max_depth ?? row.maxDepth ?? nested.max_depth ?? nested.maxDepth;
+  const maxNodes = row.max_nodes ?? row.maxNodes ?? nested.max_nodes ?? nested.maxNodes;
+  const timeoutMs = row.timeout_ms ?? row.timeoutMs ?? nested.timeout_ms ?? nested.timeoutMs;
+  return { queryId, entryId, attempt: row.attempt ?? null,
+    request: { entry, repository: repository ?? null, snapshotId: snapshotId ?? index.manifest.snapshotId,
+      indexVersion: indexVersion ?? index.manifest.schema, parserVersion: parserVersion ?? index.manifest.parserVersion,
+      maxDepth: maxDepth === undefined ? null : Number(maxDepth), maxNodes: maxNodes === undefined ? null : Number(maxNodes),
+      timeoutMs: timeoutMs === undefined ? null : Number(timeoutMs) } };
+}
+
+function validateBatchRequests(index, requests, options) {
+  if (!Array.isArray(requests)) fail('invalid_batch_request', '批量请求必须是数组');
+  const normalized = requests.map((row) => normalizedBatchRequest(row, index));
+  if (options.repository !== undefined) {
+    for (const item of normalized) if (item.request.repository === null) item.request.repository = options.repository;
+  }
+  const queryIds = new Set();
+  for (const item of normalized) {
+    if (queryIds.has(item.queryId)) fail('duplicate_query_id', `query_id 重复：${item.queryId}`);
+    queryIds.add(item.queryId);
+  }
+  const expectedSnapshot = options.snapshotId ?? index.manifest.snapshotId;
+  const expectedIndexVersion = options.indexVersion ?? index.manifest.schema;
+  const expectedParserVersion = options.parserVersion ?? index.manifest.parserVersion;
+  for (const item of normalized) {
+    if (item.request.snapshotId !== expectedSnapshot) fail('snapshot_mismatch', '批量请求混用了不同源码快照', { queryId: item.queryId, requested: item.request.snapshotId, actual: expectedSnapshot });
+    if (item.request.indexVersion !== expectedIndexVersion) fail('index_version_mismatch', '批量请求混用了不同索引版本', { queryId: item.queryId, requested: item.request.indexVersion, actual: expectedIndexVersion });
+    if (item.request.parserVersion !== expectedParserVersion) fail('parser_version_mismatch', '批量请求混用了不同解析器版本', { queryId: item.queryId, requested: item.request.parserVersion, actual: expectedParserVersion });
+  }
+  return { normalized, expectedSnapshot, expectedIndexVersion, expectedParserVersion };
+}
+
+function batchError(error) {
+  return { code: error.code || 'query_failed', message: error.message, details: error.details || {} };
+}
+
+function isTimeoutError(error) {
+  return error?.code === 'timeout' || error?.code === 'native_timeout' || /timeout|timed out|ETIMEDOUT/iu.test(error?.message || '') || /timeout/i.test(error?.code || '');
+}
+
+export function querySourceRangesBatch(index, requests = [], options = {}) {
+  if (!index?.manifest?.snapshotId) fail('invalid_index', '当前对象不是可查询的 CodeIndex 快照');
+  const inputOptions = options && typeof options === 'object' ? options : {};
+  const validation = validateBatchRequests(index, requests, inputOptions);
+  if (inputOptions.repository !== undefined) verifyRepository(index, inputOptions.repository);
+  const repositories = new Set();
+  for (const item of validation.normalized) {
+    if (item.request.repository !== null) {
+      verifyRepository(index, item.request.repository);
+      repositories.add(fs.realpathSync(item.request.repository));
+    }
+  }
+  if (repositories.size > 1) fail('repository_mismatch', '批量请求混用了不同源码仓库');
+  const context = { snapshotId: validation.expectedSnapshot, repositoryVerified: true,
+    sourceCache: new Map(), symbolCache: new Map(), relationResults: new Map(), filesCache: { value: null }, nativeCache: new Map(),
+    signal: inputOptions.signal || null, timeoutMs: null, deadline: null, queryStats: null };
+  const started = performance.now();
+  const results = [];
+  try {
+    for (const item of validation.normalized) {
+      const queryStarted = performance.now();
+      const timeoutMs = item.request.timeoutMs ?? inputOptions.timeoutMs ?? null;
+      context.timeoutMs = timeoutMs;
+      context.deadline = timeoutMs === null ? null : queryStarted + timeoutMs;
+      context.queryStats = {};
+      let result;
+      let error = null;
+      try {
+        if (timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) fail('invalid_limit', 'timeoutMs 必须是非负有限数');
+        result = querySourceRanges(index, { ...item.request,
+          maxDepth: item.request.maxDepth === null ? undefined : item.request.maxDepth,
+          maxNodes: item.request.maxNodes === null ? undefined : item.request.maxNodes }, { context });
+      } catch (caught) {
+        if (!caught.code && /timeout|timed out|ETIMEDOUT/iu.test(caught.message || '')) caught.code = 'outer_tool_timeout';
+        error = caught;
+      }
+      const queryExecutionMs = performance.now() - queryStarted;
+      const serializationStarted = performance.now();
+      const sourceRef = result?.source_ref || { snapshotId: validation.expectedSnapshot, revision: index.manifest.git?.revision || null,
+        repositoryId: index.manifest.repositoryId, indexVersion: validation.expectedIndexVersion, parserVersion: validation.expectedParserVersion };
+      const row = { query_id: item.queryId, entry_id: item.entryId, attempt: item.attempt, request: item.request,
+        status: error ? (error.code === 'cancelled' || isTimeoutError(error) ? 'failed' : 'error') : 'success',
+        error_code: error ? (error.code || 'query_failed') : null, exit_code: error ? 1 : 0,
+        duration_ms: Math.round(performance.now() - queryStarted),
+        timing: { query_execution_ms: queryExecutionMs, cache_wait_ms: 0, error_ms: error ? queryExecutionMs : 0, serialization_ms: 0 },
+        resource: { nodes_visited: context.queryStats.nodesVisited || 0, relations_visited: context.queryStats.relationsVisited || 0,
+          related_source_ranges: result?.related_source_ranges?.length || 0, unresolved: result?.unresolved?.length || 0 },
+        cache: { source_hits: context.queryStats.sourceCacheHits || 0, source_misses: context.queryStats.sourceCacheMisses || 0,
+          symbol_hits: context.queryStats.symbolCacheHits || 0, symbol_misses: context.queryStats.symbolCacheMisses || 0,
+          relation_hits: (context.queryStats.relationCacheHits || 0) + (context.queryStats.relationQueryCacheHits || 0),
+          relation_misses: (context.queryStats.relationCacheMisses || 0) + (context.queryStats.relationQueryCacheMisses || 0) },
+        source_ref: sourceRef, related_source_ranges: result?.related_source_ranges || [], unresolved: result?.unresolved || [], limitations: error?.details?.limitations || [] };
+      if (error) row.error = batchError(error);
+      JSON.stringify(row);
+      row.timing.serialization_ms = performance.now() - serializationStarted;
+      JSON.stringify(row);
+      results.push(row);
+    }
+  } finally {
+    context.sourceCache.clear();
+    context.symbolCache.clear();
+    context.relationResults.clear();
+    context.filesCache.value = null;
+    context.filesCache.registeredTargets = null;
+    context.nativeCache.clear();
+    context.queryStats = null;
+  }
+  return { results, source_ref: { snapshotId: validation.expectedSnapshot, revision: index.manifest.git?.revision || null,
+    repositoryId: index.manifest.repositoryId, indexVersion: validation.expectedIndexVersion, parserVersion: validation.expectedParserVersion },
+    metrics: { total_ms: performance.now() - started, query_count: results.length,
+      cancelled: Boolean(inputOptions.signal?.aborted) } };
 }

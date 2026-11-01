@@ -34,8 +34,13 @@ node bin/codeindex.js query --store /path/to/index --query "what does vfs_open c
 node bin/codeindex.js ranges --store /path/to/index \
   --entry '{"repository":"/path/to/repository","entry":{"path":"src/lib/ndpi_main.c","symbol":"ndpi_detection_process_packet","line":7199}}' \
   --json
+node bin/codeindex.js ranges-batch --store /path/to/index \
+  --requests /path/to/ranges-input.jsonl --output /path/to/ranges-output.jsonl \
+  --repository /path/to/repository --metrics-output /path/to/ranges-metrics.json
 node bin/codeindex.js update --repo /path/to/repository --store /path/to/index --progress
 ```
+
+`ranges-batch` 每行读取一个包含 `query_id`、`entry_id`、`attempt`、`entry`、`repository`、`snapshot_id` 的 JSON 对象，输出严格一一对应的 JSONL 结果。库接口 `querySourceRangesBatch(index, requests, options)` 返回 `{ results, source_ref, metrics }`。批次会固定并校验仓库、源码快照、索引版本和解析器版本，在同一批次内复用已重新校验的源码、符号和原生关系缓存；每行仍保留独立的 `query_id`、完整 `related_source_ranges`/`unresolved`、错误码、退出码、缓存、查询/序列化/错误耗时及资源计量。`AbortSignal` 可取消批量执行，行级 `timeout_ms` 或 `timeoutMs` 可限制单条查询。不同快照或仓库会在批次校验阶段拒绝。当前批量执行是单进程有界串行调度，性能加速必须以实际基准结果为准。
 
 `ranges` 输出入口下游按文件聚合的闭区间源码范围、无法继续解析的调用点，以及绑定的快照、提交和索引版本。`--entry` 接受包含 `repository` 与 `entry` 的 JSON，也接受只包含入口对象的 JSON；入口至少提供 `path`、`symbol` 或 `line` 中的必要字段。可用 `maxDepth` 和 `maxNodes` 限制遍历，提供 `repository` 时会校验当前源码是否仍与索引快照一致。
 
@@ -64,6 +69,7 @@ node bin/codeindex.js update --repo /path/to/repository --store /path/to/index -
 | `inspect` | 查看清单、覆盖和存储计数 |
 | `query` | 查询符号、关系和固定版本的源码证据 |
 | `ranges` | 查询入口下游并按文件聚合源码行范围，返回未解析调用和快照引用 |
+| `ranges-batch` | 以固定仓库/快照单进程处理 JSONL 范围请求，逐行输出完整结果和指标 |
 | `export --output PATH` | 显式导出 JSONL 事实及 Cscope 文件，供审计使用 |
 | `benchmark` | 用问题集对比 CodeIndex 与 `rg` 的证据召回、上下文和耗时 |
 

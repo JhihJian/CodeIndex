@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { indexRepository, loadIndex, exportIndex } from '../src/lib/indexer.js';
 import { askPi, formatQuery, queryIndex } from '../src/lib/query.js';
-import { querySourceRanges } from '../src/lib/source-ranges.js';
+import { querySourceRanges, querySourceRangesBatch } from '../src/lib/source-ranges.js';
 import { runBenchmark } from '../src/lib/benchmark.js';
 
 function parseArgs(argv) {
@@ -26,6 +27,7 @@ function usage() {
   inspect   --store PATH [--repo-id ID]
   query     --store PATH --query TEXT [--metadata-only] [--mode auto|symbol|content] [--llm --provider NAME --model NAME]
   ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--snapshot-id ID] [--repo-id ID] [--json]
+  ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--repo-id ID] [--metrics-output PATH] [--json]
   export    --store PATH --output PATH [--repo-id ID]
   benchmark --repo PATH --store PATH --questions FILE [--output FILE] [--force]
 `);
@@ -68,6 +70,30 @@ try {
         maxNodes: options.maxnodes === undefined ? request.maxNodes : Number(options.maxnodes) });
     } finally { index.close(); }
     jsonOrPrint(result, true);
+  } else if (options.command === 'ranges-batch') {
+    if (!(options.input || options.requests) || !options.output) throw new Error('ranges-batch 需要 --requests/--input 和 --output');
+    const inputPath = path.resolve(options.input || options.requests);
+    const requests = fs.readFileSync(inputPath, 'utf8').split(/\r?\n/u).filter((line) => line.trim()).map((line, index) => {
+      try { return JSON.parse(line); }
+      catch (error) { throw new Error(`ranges-batch 输入第 ${index + 1} 行不是有效 JSON：${error.message}`); }
+    });
+    const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
+    const controller = new AbortController();
+    const onInterrupt = () => controller.abort();
+    process.once('SIGINT', onInterrupt);
+    let report;
+    try {
+      report = querySourceRangesBatch(index, requests, { repository: options.repository, snapshotId: options.snapshotid,
+        timeoutMs: options.timeoutms === undefined ? undefined : Number(options.timeoutms), signal: controller.signal });
+    } finally {
+      process.removeListener('SIGINT', onInterrupt);
+      index.close();
+    }
+    const outputPath = path.resolve(options.output);
+    const output = report.results.map((row) => JSON.stringify(row)).join('\n');
+    fs.writeFileSync(outputPath, output ? `${output}\n` : '', 'utf8');
+    if (options.metricsoutput) fs.writeFileSync(path.resolve(options.metricsoutput), `${JSON.stringify(report.metrics)}\n`, 'utf8');
+    jsonOrPrint({ output: outputPath, metrics: report.metrics, source_ref: report.source_ref }, true);
   } else if (options.command === 'query') {
     if (!options.query) throw new Error('query 需要 --query');
     const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });

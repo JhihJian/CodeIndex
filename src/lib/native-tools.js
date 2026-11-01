@@ -21,16 +21,18 @@ function nativeEnv() {
   return env;
 }
 
-function run(tool, args, { cwd, query = false } = {}) {
+function run(tool, args, { cwd, query = false, timeoutMs } = {}) {
   if (!tool?.path) throw new Error('Native tool is not resolved');
   const result = spawnSync(tool.path, args, {
     cwd, env: nativeEnv(), encoding: 'utf8',
-    timeout: positiveSetting('CODEINDEX_NATIVE_TIMEOUT_MS', query ? 10000 : 180000),
+    timeout: timeoutMs ?? positiveSetting('CODEINDEX_NATIVE_TIMEOUT_MS', query ? 10000 : 180000),
     maxBuffer: positiveSetting('CODEINDEX_NATIVE_MAX_OUTPUT_BYTES', 32 * 1024 * 1024),
     killSignal: 'SIGKILL',
   });
   if (result.error || result.status !== 0) {
-    throw new Error(`${path.basename(tool.path)} failed: ${result.error?.message || `exit ${result.status}, signal ${result.signal}`}\n${result.stderr || ''}`);
+    const error = new Error(`${path.basename(tool.path)} failed: ${result.error?.message || `exit ${result.status}, signal ${result.signal}`}\n${result.stderr || ''}`);
+    if (result.error?.code === 'ETIMEDOUT') error.code = 'native_timeout';
+    throw error;
   }
   return result;
 }
@@ -499,7 +501,7 @@ export async function buildCscope({ treeRoot, paths, allowedFiles, snapshotDir, 
 }
 
 /** Queries only the native database. treeRoot is the final snapshot tree, never the live repository. */
-export function queryCscope({ snapshotDir, treeRoot, name, mode, tools, limit = 256 }) {
+export function queryCscope({ snapshotDir, treeRoot, name, mode, tools, limit = 256, timeoutMs }) {
   if (!Object.hasOwn(MODES, mode)) throw new Error(`Unsupported Cscope mode: ${mode}`);
   if (typeof name !== 'string' || !name || /[\x00-\x1f\x7f]/.test(name)) throw new Error('Invalid Cscope query name');
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Cscope limit must be a nonnegative integer');
@@ -510,7 +512,7 @@ export function queryCscope({ snapshotDir, treeRoot, name, mode, tools, limit = 
   const database = path.join(snapshotDir, ARTIFACTS[0]);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'codeindex-cscope-query-'));
   try {
-    const response = run(tools?.cscope, ['-d', '-L', '-q', '-k', '-P', root, '-f', database, `-${MODES[mode]}`, name], { cwd: scratch, query: true });
+    const response = run(tools?.cscope, ['-d', '-L', '-q', '-k', '-P', root, '-f', database, `-${MODES[mode]}`, name], { cwd: scratch, query: true, timeoutMs });
     checkCscopeResponse(response);
     const rows = [];
     let total = 0;

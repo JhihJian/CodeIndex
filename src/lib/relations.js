@@ -20,17 +20,29 @@ export function attachRelations(index, options = {}) {
     const row = file && statementModules.get(file.internalId);
     return row ? index.getSymbol(row.id) : null;
   }
-  function nativeRows(name, mode) {
+  function remainingQueryTimeout(queryContext) {
+    if (!queryContext?.deadline) return undefined;
+    const remaining = Math.floor(queryContext.deadline - performance.now());
+    if (remaining <= 0) throw Object.assign(new Error(`查询超过单条超时限制 ${queryContext.timeoutMs} ms`), { code: 'timeout' });
+    return remaining;
+  }
+
+  function nativeRows(name, mode, queryContext = null) {
     if (!index.manifest.native?.files) return [];
-    const key = `${mode}:${name}`;
-    if (!nativeCache.has(key)) {
+    const cache = queryContext?.nativeCache || nativeCache;
+    const key = `${queryContext?.snapshotId || index.manifest.snapshotId}:${mode}:${name}`;
+    if (!cache.has(key)) {
+      queryContext?.queryStats && (queryContext.queryStats.relationCacheMisses = (queryContext.queryStats.relationCacheMisses || 0) + 1);
       nativeTools ||= resolveNativeTools({ cscope: options.cscope, needsCtags: false });
       const response = queryCscope({ snapshotDir: index.snapshotDir, treeRoot: path.join(index.snapshotDir, 'tree'),
-        name: name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), mode, tools: nativeTools, limit: maxRelations });
-      if (nativeCache.size >= 32) nativeCache.delete(nativeCache.keys().next().value);
-      nativeCache.set(key, response);
+        name: name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), mode, tools: nativeTools, limit: maxRelations,
+        timeoutMs: remainingQueryTimeout(queryContext) });
+      if (cache.size >= 32) cache.delete(cache.keys().next().value);
+      cache.set(key, response);
+    } else {
+      queryContext?.queryStats && (queryContext.queryStats.relationCacheHits = (queryContext.queryStats.relationCacheHits || 0) + 1);
     }
-    const response = nativeCache.get(key);
+    const response = cache.get(key);
     if (response.truncated) notices.push(`原生 ${mode} 查询超过 ${maxRelations} 条，结果已截断。`);
     return response.rows;
   }
@@ -94,10 +106,10 @@ export function attachRelations(index, options = {}) {
       line: row.line, kinds: FUNCTIONS, limit: 2 });
     return unique(found) || (row.peer === '<global>' ? moduleFor(index.getFile(row.path)) : null);
   }
-  function nativeOutgoing(source, types) {
+  function nativeOutgoing(source, types, queryContext = null) {
     if (!isNative(source) || !FUNCTIONS.includes(source.kind)) return [];
     const result = [];
-    for (const row of nativeRows(source.name, 'callees')) {
+    for (const row of nativeRows(source.name, 'callees', queryContext)) {
       if (row.path !== source.path || row.line < source.sourceSpan.startLine || row.line > source.sourceSpan.endLine) continue;
       const macros = index.findSymbols({ name: row.peer, path: row.path, kinds: ['macro'], limit: 2 });
       const type = macros.length ? 'references' : 'calls';
@@ -107,13 +119,13 @@ export function attachRelations(index, options = {}) {
     }
     return result;
   }
-  function nativeIncoming(target, types) {
+  function nativeIncoming(target, types, queryContext = null) {
     if (!isNative(target)) return [];
     const type = types.includes('references') && !FUNCTIONS.includes(target.kind) ? 'references' : types.includes('calls') ? 'calls' : types.includes('references') ? 'references' : null;
     if (!type) return [];
     const mode = type === 'calls' ? 'callers' : 'references';
     const result = [];
-    for (const row of nativeRows(target.name, mode)) {
+    for (const row of nativeRows(target.name, mode, queryContext)) {
       if (type === 'references' && row.path === target.path && row.line === target.sourceSpan.startLine) continue;
       const source = sourceAt(row);
       if (!source) continue;
@@ -129,12 +141,23 @@ export function attachRelations(index, options = {}) {
     if (uniqueRows.length > maxRelations) notices.push(`关系超过 ${maxRelations} 条，结果已截断。`);
     return uniqueRows.slice(0, maxRelations);
   }
-  index.getRelationsForSource = (id, types = ['calls']) => {
+  index.getRelationsForSource = (id, types = ['calls'], queryContext = null) => {
+    const relationKey = `${queryContext?.snapshotId || index.manifest.snapshotId}:${id}:${types.join(',')}`;
+    if (queryContext?.relationResults?.has(relationKey)) {
+      const cached = queryContext.relationResults.get(relationKey);
+      for (const notice of cached.notices) notices.push(notice);
+      queryContext.queryStats && (queryContext.queryStats.relationQueryCacheHits = (queryContext.queryStats.relationQueryCacheHits || 0) + 1);
+      return cached.rows;
+    }
+    queryContext?.queryStats && (queryContext.queryStats.relationQueryCacheMisses = (queryContext.queryStats.relationQueryCacheMisses || 0) + 1);
+    const beforeNotices = notices.length;
     const source = index.getSymbol(id);
     if (!source) return [];
-    return limited([...index.getRawRelationsForSource(id, types).map(resolved), ...nativeOutgoing(source, types)]);
+    const rows = limited([...index.getRawRelationsForSource(id, types).map(resolved), ...nativeOutgoing(source, types, queryContext)]);
+    queryContext?.relationResults?.set(relationKey, { rows, notices: notices.slice(beforeNotices) });
+    return rows;
   };
-  index.getRelationsForTarget = (id, types = ['calls']) => {
+  index.getRelationsForTarget = (id, types = ['calls'], queryContext = null) => {
     const target = index.getSymbol(id);
     if (!target) return [];
     const modulePaths = [target.path, target.path.replace(/\.[^/.]+$/, ''), target.path.replace(/\/(?:__init__\.py|index\.[jt]s)$/, ''), target.path.replace(/^include\//, '')];
@@ -143,7 +166,7 @@ export function attachRelations(index, options = {}) {
       : index.getRawRelationsForTargetLeaf(target.name, types);
     if (raw.length >= 4097) notices.push('SQL 关系候选超过 4096 条，当前结果可能不完整。');
     const stored = raw.map(resolved).filter((row) => row.target_id === target.symbolId);
-    return limited([...stored, ...nativeIncoming(target, types)]);
+    return limited([...stored, ...nativeIncoming(target, types, queryContext)]);
   };
   index.getRelationsForSymbols = (ids) => limited(ids.flatMap((id) => [
     ...index.getRelationsForSource(id, ['calls', 'references', 'imports', 'includes', 'inherits', 'implements']),
