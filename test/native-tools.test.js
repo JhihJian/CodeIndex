@@ -149,6 +149,22 @@ for (const spaces of [false, true]) {
   });
 }
 
+test('real Cscope uses a short workspace for long snapshot paths', async (t) => {
+  const tools = realTools(t);
+  if (!tools) return;
+  const dir = temp(t);
+  let snapshotDir = path.join(dir, 'snapshot');
+  while (path.join(snapshotDir, 'native/cscope.out').length <= 248) snapshotDir = path.join(snapshotDir, 'long-path-segment-1234567890');
+  const treeRoot = path.join(snapshotDir, 'tree');
+  fs.mkdirSync(treeRoot, { recursive: true });
+  fs.writeFileSync(path.join(treeRoot, 'demo.h'), 'int target(void);\n');
+  fs.writeFileSync(path.join(treeRoot, 'demo.c'), '#include "demo.h"\nint target(void) { return 1; }\nint caller(void) { return target(); }\n');
+  const built = await buildCscope({ treeRoot, paths: ['demo.c', 'demo.h'], snapshotDir, tools });
+  assert.ok(path.join(snapshotDir, 'native/cscope.out').length > 248);
+  assert.ok(built.indexedFiles.includes('demo.h'));
+  assert.deepEqual(queryCscope({ snapshotDir, treeRoot, tools, name: 'target', mode: 'callers' }).rows.map((row) => row.path), ['demo.c']);
+});
+
 test('Cscope uses system PATH for internal env and sort, ignoring include environment', async (t) => {
   const tools = realTools(t);
   if (!tools) return;

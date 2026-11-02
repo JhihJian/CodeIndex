@@ -76,6 +76,7 @@ node benchmarks/compare-ranges-batch.mjs \
 - 默认原生构建预算 180 秒，Ctags 拆分重试共享这段预算；查询默认 10 秒，可通过 `CODEINDEX_NATIVE_TIMEOUT_MS` 调整；捕获输出默认上限 32 MiB，可通过 `CODEINDEX_NATIVE_MAX_OUTPUT_BYTES` 调整。
 - Cscope 退出码为零后仍会核验倒排文件、数据库文件清单和诊断。损坏产物会阻止发布或查询。
 - 文件名包含空白时使用临时别名视图。控制字符、双引号和反斜杠路径被拒绝；空白文件名与额外 include 闭包同时出现时会报错。
+- 快照路径或 Cscope 数据库路径较长时使用 `/tmp` 下的短工作区和只读快照视图，避开 Cscope 15.9 的 248 字符路径上限；结果仍通过文件映射还原为仓库相对路径。
 - 实际存在的快照外 include 会被拒绝；缺失的 generated header 保持缺失，不会补读工作区内容。
 - 当前 Cscope 使用 `-k`，未配置项目 `-I` 搜索路径。完整 C/C++ 输入仍逐文件索引，include 搜索、条件编译、宏展开和调用目标类型判定遵循工具的语法级能力。
 

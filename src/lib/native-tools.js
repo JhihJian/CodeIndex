@@ -6,6 +6,9 @@ import { runProcess, workerCount } from './build-jobs.js';
 
 const SYSTEM_PATH = '/usr/bin:/bin';
 const ARTIFACTS = ['native/cscope.out', 'native/cscope.out.in', 'native/cscope.out.po', 'native/cscope.paths.json'];
+const CSCOPE_PATH_LIMIT = 248;
+// Leave room for Cscope's own path suffixes and cwd handling around the hard limit.
+const CSCOPE_SAFE_PATH_LENGTH = CSCOPE_PATH_LIMIT - 32;
 const MODES = { references: 0, callees: 2, callers: 3, includes: 8 };
 const C_EXTENSIONS = /\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|c\+\+|h\+\+|inl|ipp|tcc)$/i;
 
@@ -297,12 +300,20 @@ function checkCscopeResponse(response) {
   }
 }
 
-function verifyArtifacts(snapshotDir) {
-  for (const artifact of ARTIFACTS.slice(0, 3)) {
-    const absolute = path.join(snapshotDir, artifact);
+function verifyArtifacts(snapshotDir, database = path.join(snapshotDir, ARTIFACTS[0])) {
+  for (const suffix of ['', '.in', '.po']) {
+    const absolute = suffix ? `${database}${suffix}` : database;
     if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile() || fs.statSync(absolute).size === 0) {
-      throw new Error(`Missing or empty Cscope inverted-index artifact: ${artifact}`);
+      throw new Error(`Missing or empty Cscope inverted-index artifact: ${path.basename(absolute)}`);
     }
+  }
+}
+
+function copyArtifact(source, destination) {
+  try { fs.linkSync(source, destination); }
+  catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_FICLONE);
   }
 }
 
@@ -450,15 +461,19 @@ export async function buildCscope({ treeRoot, paths, allowedFiles, snapshotDir, 
   if (aliases && closure.length !== files.length) {
     throw new Error('Cscope filename aliases cannot preserve additional include files in the snapshot closure');
   }
-  const scratch = fs.mkdtempSync(path.join(nativeDir, '.cscope-'));
+  const databasePath = path.join(snapshotDir, ARTIFACTS[0]);
+  const useShortWorkspace = [root, databasePath].some((value) => value.length >= CSCOPE_SAFE_PATH_LENGTH);
+  const scratch = fs.mkdtempSync(path.join(useShortWorkspace ? os.tmpdir() : nativeDir, 'codeindex-cscope-'));
   try {
     const mapping = Object.create(null);
-    const buildRoot = aliases ? path.join(scratch, 'tree') : root;
+    const symlinkView = useShortWorkspace && !aliases;
+    const buildRoot = aliases ? path.join(scratch, 'tree') : symlinkView ? scratch : root;
     if (aliases) fs.mkdirSync(buildRoot);
+    if (symlinkView) fs.symlinkSync(root, path.join(scratch, 'tree'), 'dir');
     for (const [index, file] of files.entries()) {
       // Cscope's result parser cannot read whitespace in paths. A temporary view
       // contains only links to validated immutable snapshot files, never live files.
-      const nativePath = aliases ? `${index}${path.extname(file)}` : file;
+      const nativePath = aliases ? `${index}${path.extname(file)}` : symlinkView ? `tree/${file}` : file;
       mapping[nativePath] = file;
       if (aliases) {
         const target = path.join(buildRoot, nativePath);
@@ -476,23 +491,36 @@ export async function buildCscope({ treeRoot, paths, allowedFiles, snapshotDir, 
     }
     const list = path.join(scratch, 'files');
     fs.writeFileSync(list, Object.keys(mapping).map((file) => `"./${file}"`).join('\n') + '\n', 'utf8');
-    const database = path.join(snapshotDir, ARTIFACTS[0]);
-    const reused = !aliases && tools?.cscope?.version === 'cscope: version 15.9' && seedCscope({ previousDir, database, root, closure, changedPaths });
+    const database = useShortWorkspace ? path.join(scratch, 'cscope.out') : databasePath;
+    const reused = !useShortWorkspace && !aliases && tools?.cscope?.version === 'cscope: version 15.9' && seedCscope({ previousDir, database, root, closure, changedPaths });
     const response = await runBuild(tools?.cscope, ['-b', '-q', '-k', reused ? '-U' : '-u', '-i', list, '-f', database], { cwd: buildRoot, signal });
     checkCscopeResponse(response);
-    verifyArtifacts(snapshotDir);
+    verifyArtifacts(snapshotDir, database);
     const indexed = databaseFiles(database, { normalizeHeader: true });
-    const permitted = new Set(aliases ? Object.keys(mapping) : closure);
+    const permitted = new Set(aliases ? Object.keys(mapping) : symlinkView ? closure.map((file) => `tree/${file}`) : closure);
     const actual = new Set(indexed);
     if (actual.size !== indexed.length || Object.keys(mapping).some((file) => !actual.has(file))
         || indexed.some((file) => !permitted.has(file))) {
       throw new Error('Cscope indexed unexpected files outside the explicit snapshot file list');
     }
-    for (const file of indexed) if (!aliases) mapping[file] = file;
-    fs.writeFileSync(path.join(snapshotDir, ARTIFACTS[3]), JSON.stringify(mapping), 'utf8');
+    for (const file of indexed) {
+      if (aliases) continue;
+      mapping[file] = symlinkView ? file.slice('tree/'.length) : file;
+    }
     // Opening with -q verifies the inverted indexes, including zero-exit diagnostics.
-    const probe = run(tools?.cscope, ['-d', '-L', '-q', '-k', '-P', root, '-f', database, '-0', '__codeindex_index_probe__'], { cwd: scratch, query: true });
+    const probeArgs = ['-d', '-L', '-q', '-k'];
+    if (!useShortWorkspace) probeArgs.push('-P', root);
+    probeArgs.push('-f', database, '-0', '__codeindex_index_probe__');
+    const probe = run(tools?.cscope, probeArgs, { cwd: scratch, query: true });
     checkCscopeResponse(probe);
+    if (useShortWorkspace) {
+      for (const suffix of ['', '.in', '.po']) {
+        const source = suffix ? `${database}${suffix}` : database;
+        const destination = suffix ? `${databasePath}${suffix}` : databasePath;
+        fs.renameSync(source, destination);
+      }
+    }
+    fs.writeFileSync(path.join(snapshotDir, ARTIFACTS[3]), JSON.stringify(mapping), 'utf8');
     return { files, indexedFiles: indexed.map((file) => mapping[file]), artifacts: [...ARTIFACTS], buildMode: reused ? 'incremental' : 'full', warnings: [...warnings(response.stderr), ...warnings(probe.stderr)] };
   } catch (error) {
     for (const artifact of ARTIFACTS) fs.rmSync(path.join(snapshotDir, artifact), { force: true });
@@ -512,7 +540,19 @@ export function queryCscope({ snapshotDir, treeRoot, name, mode, tools, limit = 
   const database = path.join(snapshotDir, ARTIFACTS[0]);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'codeindex-cscope-query-'));
   try {
-    const response = run(tools?.cscope, ['-d', '-L', '-q', '-k', '-P', root, '-f', database, `-${MODES[mode]}`, name], { cwd: scratch, query: true, timeoutMs });
+    const useShortWorkspace = database.length >= CSCOPE_SAFE_PATH_LENGTH || Object.keys(mapping).some((file) => file.startsWith('tree/'));
+    const queryDatabase = useShortWorkspace ? path.join(scratch, 'cscope.out') : database;
+    if (useShortWorkspace) {
+      for (const suffix of ['', '.in', '.po']) {
+        const source = suffix ? `${database}${suffix}` : database;
+        const destination = suffix ? `${queryDatabase}${suffix}` : queryDatabase;
+        copyArtifact(source, destination);
+      }
+    }
+    const queryArgs = ['-d', '-L', '-q', '-k'];
+    if (!useShortWorkspace) queryArgs.push('-P', root);
+    queryArgs.push('-f', queryDatabase, `-${MODES[mode]}`, name);
+    const response = run(tools?.cscope, queryArgs, { cwd: scratch, query: true, timeoutMs });
     checkCscopeResponse(response);
     const rows = [];
     let total = 0;
