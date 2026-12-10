@@ -164,6 +164,285 @@ export function getEvidence(index, symbols, { maxLines = 60, sourceCache = new M
   return symbols.map((symbol) => evidence(index, symbol, filesById.get(symbol.fileId), sourceCache, maxLines)).filter(Boolean);
 }
 
+function codedError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function normalizeRepoRelativePath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) {
+    throw codedError('invalid_path', 'Path must be a non-empty repository-relative string');
+  }
+  if (filePath.includes('\\') || filePath.includes('\0') || filePath.startsWith('/')) {
+    throw codedError('invalid_path', `Invalid repository-relative path: ${filePath}`);
+  }
+  if (filePath.split('/').includes('..')) {
+    throw codedError('invalid_path', `Path must not contain '..': ${filePath}`);
+  }
+  const normalized = path.posix.normalize(filePath);
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.endsWith('/')) {
+    throw codedError('invalid_path', `Invalid repository-relative path: ${filePath}`);
+  }
+  return normalized;
+}
+
+function compareSymbols(a, b) {
+  return (
+    a.sourceSpan.startLine - b.sourceSpan.startLine
+    || a.sourceSpan.endLine - b.sourceSpan.endLine
+    || a.sourceSpan.startColumn - b.sourceSpan.startColumn
+    || String(a.name).localeCompare(String(b.name))
+  );
+}
+
+function enclosesSpan(parent, child) {
+  if (parent.symbolId === child.symbolId) return false;
+  if (parent.startLine > child.startLine || parent.endLine < child.endLine) return false;
+  if (parent.startLine === child.startLine && parent.startColumn > child.startColumn) return false;
+  if (parent.endLine === child.endLine && parent.endColumn < child.endColumn) return false;
+  return (
+    parent.startLine < child.startLine
+    || parent.endLine > child.endLine
+    || parent.startColumn < child.startColumn
+    || parent.endColumn > child.endColumn
+  );
+}
+
+function findEnclosingParent(nodes, child) {
+  let best = null;
+  for (const candidate of nodes) {
+    if (!enclosesSpan(candidate, child)) continue;
+    if (!best) {
+      best = candidate;
+      continue;
+    }
+    const candidateLines = candidate.endLine - candidate.startLine;
+    const bestLines = best.endLine - best.startLine;
+    if (
+      candidateLines < bestLines
+      || (candidateLines === bestLines && (candidate.endColumn - candidate.startColumn) < (best.endColumn - best.startColumn))
+      || (candidateLines === bestLines && candidate.startLine > best.startLine)
+    ) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+function buildSymbolTree(symbols) {
+  const nodes = symbols.map((symbol) => ({ ...symbol, children: [] }));
+  const byId = new Map(nodes.map((node) => [node.symbolId, node]));
+  const roots = [];
+  for (const node of nodes) {
+    const parent = (node.parentId && node.parentId !== node.symbolId && byId.get(node.parentId))
+      || findEnclosingParent(nodes, node);
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
+
+/**
+ * Build unified three-state governance metadata (`hit` | `not_found` | `partial`).
+ */
+export function buildGovernance({
+  found,
+  coverage,
+  fileParseStatus = null,
+  unresolvedCount = 0,
+  truncated = false,
+  reason = null,
+} = {}) {
+  const isFound = Boolean(found);
+  const isPartial = isFound && (
+    Boolean(fileParseStatus && fileParseStatus !== 'complete')
+    || (coverage?.unsupportedFiles || 0) > 0
+    || (coverage?.partialFiles || 0) > 0
+    || unresolvedCount > 0
+    || Boolean(truncated)
+  );
+  const state = !isFound ? 'not_found' : isPartial ? 'partial' : 'hit';
+  return {
+    state,
+    found: isFound,
+    partial: state === 'partial',
+    reason: reason || (state === 'not_found'
+      ? 'target_not_in_index'
+      : state === 'partial'
+        ? 'partial_coverage_or_unresolved'
+        : null),
+    coverage: coverage || null,
+  };
+}
+
+/**
+ * Return a file's flat symbol list and hierarchical symbol tree without reading source blobs.
+ */
+export function outlineFile(index, { path: filePath, includeModule = false } = {}) {
+  const normalizedPath = normalizeRepoRelativePath(filePath);
+  const file = index.getFile(normalizedPath);
+  if (!file) {
+    const governance = buildGovernance({
+      found: false,
+      coverage: index.manifest.coverage,
+      fileParseStatus: null,
+    });
+    return {
+      snapshotId: index.manifest.snapshotId,
+      repositoryId: index.manifest.repositoryId,
+      path: normalizedPath,
+      found: false,
+      file: null,
+      symbols: [],
+      tree: [],
+      coverage: index.manifest.coverage,
+      queryState: governance.state,
+      governance,
+    };
+  }
+  const rawSymbols = index.findSymbols({ path: file.path, limit: 10000 });
+  const symbols = rawSymbols
+    .filter((symbol) => includeModule || symbol.kind !== 'module')
+    .sort(compareSymbols)
+    .map((symbol) => ({
+      symbolId: symbol.symbolId,
+      name: symbol.name,
+      qualifiedName: symbol.qualifiedName,
+      kind: symbol.kind,
+      scope: symbol.scope,
+      signature: symbol.signature,
+      parentId: symbol.parentId,
+      startLine: symbol.sourceSpan.startLine,
+      endLine: symbol.sourceSpan.endLine,
+      startColumn: symbol.sourceSpan.startColumn,
+      endColumn: symbol.sourceSpan.endColumn,
+    }));
+  const governance = buildGovernance({
+    found: true,
+    coverage: index.manifest.coverage,
+    fileParseStatus: file?.parseStatus ?? null,
+  });
+  return {
+    snapshotId: index.manifest.snapshotId,
+    repositoryId: index.manifest.repositoryId,
+    path: file.path,
+    found: true,
+    file: {
+      fileId: file.fileId,
+      path: file.path,
+      language: file.language,
+      lineCount: file.lineCount,
+      bytes: file.bytes,
+      digest: file.digest,
+      parseStatus: file.parseStatus,
+      parseError: file.parseError,
+    },
+    symbols,
+    tree: buildSymbolTree(symbols),
+    coverage: index.manifest.coverage,
+    queryState: governance.state,
+    governance,
+  };
+}
+
+/**
+ * Read a bounded line slice from an immutable snapshot source blob with SHA-256 verification.
+ */
+export function sliceFile(index, { path: filePath, startLine = 1, endLine, maxLines = 200 } = {}) {
+  const normalizedPath = normalizeRepoRelativePath(filePath);
+  if (!Number.isSafeInteger(startLine) || startLine < 1) {
+    throw codedError('invalid_range', `Invalid startLine: ${startLine}`);
+  }
+  if (!Number.isSafeInteger(maxLines) || maxLines < 1 || maxLines > 500) {
+    throw codedError('invalid_range', `Invalid maxLines (expected 1..500): ${maxLines}`);
+  }
+  if (endLine !== undefined && endLine !== null && (!Number.isSafeInteger(endLine) || endLine < startLine)) {
+    throw codedError('invalid_range', `Invalid endLine: ${endLine}`);
+  }
+  const file = index.getFile(normalizedPath);
+  if (!file) {
+    const governance = buildGovernance({
+      found: false,
+      coverage: index.manifest.coverage,
+    });
+    return {
+      snapshotId: index.manifest.snapshotId,
+      repositoryId: index.manifest.repositoryId,
+      path: normalizedPath,
+      found: false,
+      slice: null,
+      queryState: governance.state,
+      governance,
+    };
+  }
+  const { buffer, offsets } = cachedSource(index, file, new Map());
+  if (startLine > file.lineCount) {
+    const reason = 'start_line_exceeds_file';
+    const governance = buildGovernance({
+      found: false,
+      coverage: index.manifest.coverage,
+      fileParseStatus: file?.parseStatus ?? null,
+      truncated: false,
+      reason,
+    });
+    return {
+      snapshotId: index.manifest.snapshotId,
+      repositoryId: index.manifest.repositoryId,
+      path: file.path,
+      found: true,
+      file: {
+        fileId: file.fileId,
+        language: file.language,
+        lineCount: file.lineCount,
+        digest: file.digest,
+      },
+      slice: null,
+      truncated: false,
+      reason,
+      queryState: governance.state,
+      governance,
+    };
+  }
+  const first = startLine;
+  const requestedEnd = endLine !== undefined && endLine !== null ? Math.min(file.lineCount, endLine) : file.lineCount;
+  const last = Math.min(requestedEnd, first + maxLines - 1);
+  const startByte = offsets[first - 1];
+  const endByte = Math.max(startByte, last < offsets.length ? offsets[last] - 1 : buffer.length);
+  const slice = {
+    path: file.path,
+    startLine: first,
+    endLine: last,
+    startByte,
+    endByte,
+    blobDigest: file.digest,
+    lineCount: last - first + 1,
+    truncated: requestedEnd > last,
+    source: buffer.subarray(startByte, endByte).toString('utf8'),
+  };
+  const governance = buildGovernance({
+    found: Boolean(slice),
+    coverage: index.manifest.coverage,
+    fileParseStatus: file?.parseStatus ?? null,
+    truncated: Boolean(slice?.truncated),
+  });
+  return {
+    snapshotId: index.manifest.snapshotId,
+    repositoryId: index.manifest.repositoryId,
+    path: file.path,
+    found: true,
+    file: {
+      fileId: file.fileId,
+      language: file.language,
+      lineCount: file.lineCount,
+      digest: file.digest,
+    },
+    slice,
+    queryState: governance.state,
+    governance,
+  };
+}
+
 export function queryIndex(index, query, { maxEvidence = 6, maxLines = 60, includeSource = true, searchMode = 'auto' } = {}) {
   if (!['auto', 'symbol', 'content'].includes(searchMode)) throw new Error('searchMode must be auto, symbol or content');
   if (!Number.isSafeInteger(maxEvidence) || maxEvidence < 0 || !Number.isSafeInteger(maxLines) || maxLines < 1) throw new Error('Invalid evidence budget');
@@ -194,8 +473,16 @@ export function queryIndex(index, query, { maxEvidence = 6, maxLines = 60, inclu
   const contextBytes = evidenceItems.reduce((sum, item) => sum + Buffer.byteLength(item.source, 'utf8'), 0);
   const indexedSourceBytes = index.manifest.stats?.sourceBytes || index.manifest.totalSourceBytes || 0;
   const answer = mode && target ? `${mode} query selected ${target.qualifiedName} and found ${relationRows.length} ${mode} relation(s).` : `Selected ${evidenceItems.length} source evidence item(s) from ${ranked.length} ranked candidates.`;
+  const found = evidenceItems.length > 0 || candidateRows.length > 0 || relationRows.length > 0;
+  const unresolvedCount = relationRows.filter((row) => row.status === 'unresolved').length;
+  const governance = buildGovernance({
+    found,
+    coverage: index.manifest.coverage,
+    unresolvedCount,
+  });
   return {
     query, snapshotId: index.manifest.snapshotId, repositoryId: index.manifest.repositoryId, status: index.manifest.status,
+    queryState: governance.state, governance,
     answer, mode, searchMode, target: target ? { symbolId: target.symbolId, name: target.qualifiedName, path: target.path, line: target.sourceSpan.startLine } : null,
     candidates: candidateRows, relations: relationRows, evidence: evidenceItems,
     coverage: index.manifest.coverage, uncertainties: [...(index.manifest.status === 'partial' ? ['索引存在未解析或不支持的文件，空结果不能证明代码中不存在目标。'] : []), ...(index.queryNotices?.() || []), ...(mode && index.manifest.native?.files ? ['C/C++ 关系是语法交叉引用，未进行编译配置、重载及函数指针消歧。'] : [])],

@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { indexRepository, loadIndex, exportIndex } from '../src/lib/indexer.js';
-import { askPi, formatQuery, queryIndex } from '../src/lib/query.js';
+import { indexRepository, loadIndex, exportIndex, preflightRepository } from '../src/lib/indexer.js';
+import { askPi, formatQuery, outlineFile, queryIndex, sliceFile } from '../src/lib/query.js';
 import { querySourceRanges, querySourceRangesBatch } from '../src/lib/source-ranges.js';
 import { runBenchmark } from '../src/lib/benchmark.js';
 
@@ -22,10 +22,13 @@ function parseArgs(argv) {
 
 function usage() {
   console.log(`CodeIndex commands:
-  index     --repo PATH --store PATH [--force] [--progress] [--workers 1..8] [--python PATH]
-  update    --repo PATH --store PATH [--progress] [--workers 1..8] [--python PATH]
+  preflight --repo PATH [--store PATH] [--min-text-files N] [--min-source-ratio R] [--json]
+  index     --repo PATH --store PATH [--force] [--require-source] [--min-text-files N] [--min-source-ratio R] [--progress] [--workers 1..8] [--python PATH]
+  update    --repo PATH --store PATH [--require-source] [--min-text-files N] [--min-source-ratio R] [--progress] [--workers 1..8] [--python PATH]
   inspect   --store PATH [--repo-id ID]
   query     --store PATH --query TEXT [--metadata-only] [--mode auto|symbol|content] [--llm --provider NAME --model NAME]
+  outline   --store PATH --path FILE [--include-module] [--repo-id ID] [--json]
+  slice     --store PATH --path FILE [--start-line N] [--end-line N] [--max-lines N] [--repo-id ID] [--json]
   ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--snapshot-id ID] [--repo-id ID] [--json]
   ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--native-cache-limit N] [--repo-id ID] [--metrics-output PATH] [--json]
   export    --store PATH --output PATH [--repo-id ID]
@@ -38,13 +41,67 @@ function jsonOrPrint(value, asJson) {
   else console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 }
 
+function formatOutlineTree(nodes, depth = 0, lines = []) {
+  for (const node of nodes) {
+    const signature = node.signature ? ` ${node.signature}` : '';
+    lines.push(`${'  '.repeat(depth)}${node.kind} ${node.name} [${node.startLine}-${node.endLine}]${signature}`);
+    if (node.children?.length) formatOutlineTree(node.children, depth + 1, lines);
+  }
+  return lines;
+}
+
+function formatOutline(result) {
+  if (!result.found) return `File not found: ${result.path} (snapshot=${result.snapshotId})`;
+  const lines = [`${result.path} (${result.file.language}, ${result.file.lineCount} lines, ${result.symbols.length} symbols) @ ${result.snapshotId}`];
+  formatOutlineTree(result.tree, 0, lines);
+  return lines.join('\n');
+}
+
+function formatSlice(result) {
+  if (!result.found) return `File not found: ${result.path} (snapshot=${result.snapshotId})`;
+  if (!result.slice) return `${result.path} (${result.reason || 'empty'}) @ ${result.snapshotId}`;
+  const truncated = result.slice.truncated ? ' (truncated)' : '';
+  return `[${result.slice.path}:${result.slice.startLine}-${result.slice.endLine} @ ${result.snapshotId}]${truncated}\n${result.slice.source}`;
+}
+
+function formatPreflight(result) {
+  const ratio = Number(result.textRatio || 0).toFixed(2);
+  return `${result.verdict} (${result.reason}): textFiles=${result.textFiles}, binaryFiles=${result.binaryFiles}, supportedCodeFiles=${result.supportedCodeFiles}, textRatio=${ratio} @ ${result.repository}`;
+}
+
+function numericOption(value, name) {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) throw new Error(`${name} 必须是有效数字`);
+  return parsed;
+}
+
 const options = parseArgs(process.argv.slice(2));
 try {
   if (options.command === 'help') { usage(); process.exit(0); }
   const store = path.resolve(options.store || '.codeindex');
-  if (options.command === 'index' || options.command === 'update') {
+  if (options.command === 'preflight') {
+    if (!options.repo) throw new Error('preflight 需要 --repo');
+    const result = preflightRepository(path.resolve(options.repo), {
+      excludedRoots: options.store ? [store] : [],
+      minTextFiles: numericOption(options.mintextfiles, '--min-text-files'),
+      minSourceRatio: numericOption(options.minsourceratio, '--min-source-ratio'),
+    });
+    jsonOrPrint(options.json ? result : formatPreflight(result), options.json);
+    process.exitCode = result.isSourceTarget ? 0 : 2;
+  } else if (options.command === 'index' || options.command === 'update') {
     if (!options.repo) throw new Error('index/update 需要 --repo');
-    const result = await indexRepository(path.resolve(options.repo), store, { ctags: options.ctags, cscope: options.cscope, workers: options.workers, python: options.python, incremental: options.command === 'update' && !options.force, onProgress: options.progress ? (event) => console.error(JSON.stringify(event)) : undefined });
+    const result = await indexRepository(path.resolve(options.repo), store, {
+      ctags: options.ctags,
+      cscope: options.cscope,
+      workers: options.workers,
+      python: options.python,
+      incremental: options.command === 'update' && !options.force,
+      requireSource: Boolean(options.requiresource),
+      minTextFiles: numericOption(options.mintextfiles, '--min-text-files'),
+      minSourceRatio: numericOption(options.minsourceratio, '--min-source-ratio'),
+      onProgress: options.progress ? (event) => console.error(JSON.stringify(event)) : undefined,
+    });
     jsonOrPrint({ repositoryId: result.manifest.repositoryId, snapshotId: result.manifest.snapshotId, status: result.manifest.status, stats: result.stats, store }, options.json);
   } else if (options.command === 'inspect') {
     const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
@@ -105,6 +162,26 @@ try {
       catch (error) { result.llmError = error.message; }
     }
     jsonOrPrint(options.json ? result : (result.llmAnswer || formatQuery(result)), options.json);
+  } else if (options.command === 'outline') {
+    if (!options.path) throw new Error('outline 需要 --path');
+    const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
+    let result;
+    try { result = outlineFile(index, { path: options.path, includeModule: Boolean(options.includemodule) }); }
+    finally { index.close(); }
+    jsonOrPrint(options.json ? result : formatOutline(result), options.json);
+  } else if (options.command === 'slice') {
+    if (!options.path) throw new Error('slice 需要 --path');
+    const index = loadIndex(store, options.repoid || null, { cscope: options.cscope });
+    let result;
+    try {
+      result = sliceFile(index, {
+        path: options.path,
+        startLine: options.startline === undefined ? undefined : Number(options.startline),
+        endLine: options.endline === undefined ? undefined : Number(options.endline),
+        maxLines: options.maxlines === undefined ? undefined : Number(options.maxlines),
+      });
+    } finally { index.close(); }
+    jsonOrPrint(options.json ? result : formatSlice(result), options.json);
   } else if (options.command === 'export') {
     if (!options.output) throw new Error('export 需要 --output');
     jsonOrPrint(exportIndex(store, options.output, { repoId: options.repoid || null }), true);
@@ -118,8 +195,16 @@ try {
     usage(); process.exitCode = 1;
   }
 } catch (error) {
-  if (options.command === 'ranges' && options.json) {
-    console.error(JSON.stringify({ error: { code: error.code || 'query_failed', message: error.message, details: error.details || {} } }, null, 2));
+  if (options.json) {
+    console.error(JSON.stringify({
+      status: 'error',
+      queryState: 'error',
+      error: {
+        code: error.code || 'query_failed',
+        message: error.message,
+        details: error.details || {},
+      },
+    }, null, 2));
   } else {
     console.error(`CodeIndex error: ${error.message}`);
   }

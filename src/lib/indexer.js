@@ -9,7 +9,7 @@ import { parseEntriesParallel } from '../parsers/parallel.js';
 import { workerCount } from './build-jobs.js';
 import { gitContext } from './git.js';
 import { hashBytes, hashText, stableJson } from './hash.js';
-import { PARSER_VERSION, linkOrCopy, scanRepository, sourceLayout, spanFrom, iterateJsonl, readJson, repositoryId, writeJsonAtomic, writeJsonl } from './fs.js';
+import { DEFAULT_IGNORES, PARSER_VERSION, linkOrCopy, scanRepository, sourceLayout, spanFrom, iterateJsonl, readJson, repositoryId, writeJsonAtomic, writeJsonl } from './fs.js';
 import { COMPACT_SCHEMA_VERSION, createCompactStore, openCompactStore } from './compact-store.js';
 import { resolveNativeTools, extractCTags, buildCscope } from './native-tools.js';
 import { attachRelations } from './relations.js';
@@ -81,9 +81,87 @@ function* iterateTagShards(files) {
   }
 }
 
+const SKIP_REASON_MAP = {
+  ignored: 'ignored',
+  symlink: 'symlink',
+  binary: 'binary',
+  'too-large': 'tooLarge',
+  'non-file': 'nonFile',
+};
+
+function assertRepositoryDirectory(repoRoot) {
+  let stat;
+  try {
+    stat = typeof repoRoot === 'string' && repoRoot.trim() ? fs.statSync(repoRoot) : null;
+  } catch {
+    stat = null;
+  }
+  if (!stat?.isDirectory()) {
+    const error = new Error(`Repository not found or not a directory: ${repoRoot}`);
+    error.code = 'repository_not_found';
+    throw error;
+  }
+}
+
+/**
+ * Inspect repository morphology before indexing to gate non-source targets.
+ */
+export function preflightRepository(repoRoot, {
+  maxFileBytes = 5 * 1024 * 1024,
+  ignores = DEFAULT_IGNORES,
+  excludedRoots = [],
+  minTextFiles = 1,
+  minSourceRatio = 0,
+} = {}) {
+  assertRepositoryDirectory(repoRoot);
+  const scan = scanRepository(repoRoot, { maxFileBytes, ignores, retainSource: false, excludedRoots });
+  const skippedByReason = { ignored: 0, symlink: 0, binary: 0, tooLarge: 0, nonFile: 0 };
+  for (const entry of scan.skipped) {
+    const key = SKIP_REASON_MAP[entry.reason];
+    if (key) skippedByReason[key] += 1;
+  }
+  const languages = {};
+  let supportedCodeFiles = 0;
+  for (const file of scan.files) {
+    languages[file.language] = (languages[file.language] || 0) + 1;
+    if (SUPPORTED.has(file.language)) supportedCodeFiles += 1;
+  }
+  const textFiles = scan.files.length;
+  const binaryFiles = skippedByReason.binary;
+  const textRatio = textFiles / Math.max(1, textFiles + binaryFiles);
+  const isSourceTarget = textFiles >= minTextFiles && textRatio >= minSourceRatio;
+  return {
+    repository: scan.root,
+    verdict: isSourceTarget ? 'source_ready' : 'non_source_target',
+    isSourceTarget,
+    reason: isSourceTarget ? 'ok' : (textFiles < minTextFiles ? 'no_text_files' : 'binary_dominated'),
+    textFiles,
+    binaryFiles,
+    supportedCodeFiles,
+    textRatio,
+    languages,
+    skippedByReason,
+  };
+}
+
 export async function indexRepository(repoRoot, storeRoot, {
   incremental = true, maxFileBytes = 5 * 1024 * 1024, onProgress = () => {}, ctags, cscope, python, workers,
+  requireSource = false, minTextFiles = 1, minSourceRatio = 0,
 } = {}) {
+  if (requireSource) {
+    const preflight = preflightRepository(repoRoot, {
+      maxFileBytes,
+      excludedRoots: [path.resolve(storeRoot)],
+      minTextFiles,
+      minSourceRatio,
+    });
+    if (!preflight.isSourceTarget) {
+      const error = new Error(`Repository rejected by source preflight (${preflight.reason}): ${preflight.repository}`);
+      error.code = 'non_source_target';
+      error.details = preflight;
+      throw error;
+    }
+  }
   workers = workerCount(workers);
   const started = Date.now();
   let stageStarted = started;
