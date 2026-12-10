@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { buildFileTopology, ursiNeighbors } from './ursi-id.js';
 
 export const COMPACT_SCHEMA_VERSION = 'codeindex-compact-2';
 
@@ -109,6 +110,10 @@ function createSchema(db) {
     END;
     CREATE VIRTUAL TABLE files_fts USING fts5(path,
       content='files', content_rowid='id', tokenize='unicode61');
+    CREATE TABLE file_topology(
+      file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      ursi_id TEXT NOT NULL
+    );
   `);
   db.prepare('INSERT INTO meta VALUES (?, ?)').run('schema_version', COMPACT_SCHEMA_VERSION);
 }
@@ -123,6 +128,7 @@ function createIndexes(db) {
     CREATE INDEX relations_by_source ON relations(source_id, type);
     CREATE INDEX relations_by_module ON relations(target_module_path, type) WHERE target_module_path<>'';
     CREATE INDEX relations_by_target_leaf ON relations(target_leaf, type);
+    CREATE INDEX file_topology_ursi ON file_topology(ursi_id);
   `);
 }
 
@@ -249,6 +255,9 @@ export function createCompactStore(snapshotDir, { previousDatabase = null } = {}
           if (db.prepare(`SELECT 1 FROM files f LEFT JOIN source_fts s ON s.rowid=f.id WHERE s.rowid IS NULL
             UNION ALL SELECT 1 FROM source_fts s LEFT JOIN files f ON f.id=s.rowid WHERE f.id IS NULL LIMIT 1`).get()) throw new Error('正文索引覆盖不完整');
           db.exec("INSERT INTO source_fts(source_fts) VALUES('integrity-check')");
+          db.exec('CREATE TABLE IF NOT EXISTS file_topology(file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, ursi_id TEXT NOT NULL); DELETE FROM file_topology;');
+          const insertTopo = db.prepare('INSERT INTO file_topology(file_id, ursi_id) VALUES (?, ?)');
+          for (const entry of buildFileTopology(db)) insertTopo.run(entry.fileId, entry.ursiId);
           db.prepare("INSERT OR REPLACE INTO meta VALUES('finalized','1')").run();
           db.exec('COMMIT');
           finalized = true;
@@ -377,8 +386,56 @@ export function openCompactStore(snapshotDir, manifest = {}) {
       inputDigest: manifest.snapshotId ?? '' };
   }
 
+  let topologyCache = null;
+  function loadTopology() {
+    if (topologyCache) return topologyCache;
+    const ursiByPath = new Map();
+    const pathByUrsi = new Map();
+    const usedIds = new Set();
+    const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_topology'").get();
+    if (hasTable) {
+      for (const row of db.prepare('SELECT f.path, t.ursi_id FROM file_topology t JOIN files f ON f.id=t.file_id').iterate()) {
+        ursiByPath.set(row.path, row.ursi_id);
+        pathByUrsi.set(row.ursi_id, row.path);
+        usedIds.add(row.ursi_id);
+      }
+    }
+    topologyCache = { ursiByPath, pathByUrsi, usedIds };
+    return topologyCache;
+  }
+
   const index = {
     storeRoot: path.dirname(path.dirname(path.dirname(snapshotDir))), snapshotDir, manifest, db, databasePath,
+    getUrsiId(filePath) {
+      return loadTopology().ursiByPath.get(filePath) ?? null;
+    },
+    getUrsiNeighbors(filePath, { hops = 2, spineWindow = 2 } = {}) {
+      const topo = loadTopology();
+      const ursiId = topo.ursiByPath.get(filePath);
+      if (!ursiId) return { ursiId: null, congeners: [], adjacents: [] };
+      const hop1 = ursiNeighbors(topo.usedIds, ursiId, { spineWindow });
+      const congeners = hop1.congeners
+        .map((id) => ({ path: topo.pathByUrsi.get(id), ursiId: id }))
+        .filter((x) => x.path);
+      const seenAdj = new Set([ursiId, ...hop1.congeners]);
+      const adjacents = [];
+      let frontier = hop1.adjacents;
+      for (let hop = 1; hop <= hops; hop++) {
+        const nextFrontier = [];
+        for (const id of frontier) {
+          if (seenAdj.has(id)) continue;
+          seenAdj.add(id);
+          const p = topo.pathByUrsi.get(id);
+          if (p) adjacents.push({ path: p, ursiId: id, hop });
+          if (hop < hops) {
+            const sub = ursiNeighbors(topo.usedIds, id, { spineWindow: 1 });
+            nextFrontier.push(...sub.congeners, ...sub.adjacents);
+          }
+        }
+        frontier = nextFrontier;
+      }
+      return { ursiId, congeners, adjacents };
+    },
     searchNodes(query, limit = 24, { exactName = null } = {}) {
       limit = Math.max(0, Math.trunc(limit));
       const terms = [...new Set(String(query).split(/[^\p{L}\p{N}_$]+/u).filter(Boolean))];

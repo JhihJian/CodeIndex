@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { indexRepository, loadIndex, querySourceRanges } from '../../src/index.js';
+import { indexRepository, loadIndex, querySourceRanges, rankContext } from '../../src/index.js';
 
 function parseArgs(argv) {
   const opts = {};
@@ -137,8 +137,29 @@ function addBidirectionalGraphScores(index, sample, allFiles, scores, excludeSet
   }
 }
 
+function parseHunks(diffText) {
+  const hunks = [];
+  for (const line of String(diffText || '').split(/\r?\n/u)) {
+    const m = /^@@\s+-(\d+)(?:,(\d+))?/u.exec(line);
+    if (m) hunks.push({ start: Number(m[1]), end: Number(m[1]) + Math.max(1, Number(m[2] || 1)) });
+  }
+  return hunks;
+}
+
 function rankSample(index, sample, allFiles, mode) {
-  const exclude = new Set(sample.task_type === 'edit2ripple' ? (sample.gold?.given_files || []) : []);
+  const isEdit = sample.task_type === 'edit2ripple';
+  const exclude = new Set(isEdit ? (sample.gold?.given_files || []) : []);
+  if (mode === 'rank-context') {
+    const ranked = rankContext(index, {
+      query: rawQueryText(sample),
+      anchorFiles: isEdit ? (sample.gold?.given_files || []) : [],
+      anchorHunks: isEdit ? parseHunks(sample.query?.anchor_diff) : [],
+      excludeFiles: [...exclude],
+      semantic: true,
+      limit: allFiles.length,
+    }).map((r) => r.path);
+    return [...ranked, ...allFiles.filter((f) => exclude.has(f))];
+  }
   const scores = new Map();
   if (mode === 'pure-fts') {
     addFtsBm25Scores(index, rawQueryText(sample), scores, exclude, 1);
