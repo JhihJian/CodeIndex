@@ -57,9 +57,10 @@ function addScore(scores, filePath, delta) {
 
 function rawQueryText(sample) {
   const q = sample.query || {};
-  return sample.task_type === 'edit2ripple'
-    ? `${q.anchor_diff || ''}\n${q.intent || ''}\n${q.pr_title || ''}`
-    : `${q.command || ''}\n${q.failure_excerpt || ''}`;
+  if (sample.task_type === 'edit2ripple') return `${q.anchor_diff || ''}\n${q.intent || ''}\n${q.pr_title || ''}`;
+  if (sample.task_type === 'code2test') return `${q.changed_file || ''}\n${q.pr_title || ''}\n${q.pr_body || ''}`;
+  if (sample.task_type === 'comment2context') return `${q.review_comment || ''}\n${q.pr_title || ''}\n${q.diff_hunk_context || ''}\n${q.given_file || q.path || ''}`;
+  return `${q.command || ''}\n${q.failure_excerpt || ''}`;
 }
 
 function addFtsBm25Scores(index, queryText, scores, excludeSet, weight = 1) {
@@ -147,13 +148,24 @@ function parseHunks(diffText) {
 }
 
 function rankSample(index, sample, allFiles, mode) {
-  const isEdit = sample.task_type === 'edit2ripple';
-  const exclude = new Set(isEdit ? (sample.gold?.given_files || []) : []);
+  const task = sample.task_type;
+  const isEdit = task === 'edit2ripple';
+  const isComment = task === 'comment2context';
+  const isCode2Test = task === 'code2test';
+  const exclude = new Set(isEdit || isComment ? (sample.gold?.given_files || []) : []);
   if (mode === 'rank-context') {
+    const q = sample.query || {};
+    const anchorFiles = isEdit ? (sample.gold?.given_files || [])
+      : isComment ? (sample.gold?.given_files || [q.given_file || q.path].filter(Boolean))
+      : isCode2Test ? [q.changed_file].filter(Boolean)
+      : [];
+    const anchorHunks = isEdit ? parseHunks(q.anchor_diff)
+      : isComment ? (q.line ? [{ start: Number(q.line), end: Number(q.line) }] : parseHunks(q.diff_hunk_context))
+      : [];
     const ranked = rankContext(index, {
       query: rawQueryText(sample),
-      anchorFiles: isEdit ? (sample.gold?.given_files || []) : [],
-      anchorHunks: isEdit ? parseHunks(sample.query?.anchor_diff) : [],
+      anchorFiles,
+      anchorHunks,
       excludeFiles: [...exclude],
       semantic: true,
       limit: allFiles.length,
