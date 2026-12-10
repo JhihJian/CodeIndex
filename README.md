@@ -2,7 +2,7 @@
 
 CodeIndex 为代码仓库建立不可变的结构索引，回答“代码在哪里”“谁调用这个函数”“它调用了什么”等问题。查询先检索元数据，再读取少量源码证据，每条证据绑定快照、路径、行号、字节范围和内容摘要。
 
-正式后端采用 **Universal Ctags + Cscope + 紧凑 SQLite**，JS/TS 使用 TypeScript AST，Python 使用 CPython 3.14+。0.4 在冻结 CPython、VS Code、LLVM 输入上完成全文索引，建库中位数分别为 **11.47、11.96、115.40 秒**。整棵被测进程树限制为 12 GiB、禁 swap，覆盖、查询能力和版本成本见 [0.4 验收报告](benchmarks/parser-reliability.md)。
+正式后端采用 **Universal Ctags + Cscope + 紧凑 SQLite**，JS/TS 使用 TypeScript AST，Python 使用 CPython 3.14+，Java/Go/PHP/Rust 使用 Universal Ctags 5.9 + 块区间与词法导入/调用提取。0.4 在冻结 CPython、VS Code、LLVM 输入上完成全文索引，建库中位数分别为 **11.47、11.96、115.40 秒**。整棵被测进程树限制为 12 GiB、禁 swap，覆盖、查询能力和版本成本见 [0.4 验收报告](benchmarks/parser-reliability.md)。
 
 ## 安装
 
@@ -27,8 +27,11 @@ npm test
 ## 快速开始
 
 ```bash
-node bin/codeindex.js index --repo /path/to/repository --store /path/to/index --progress
+node bin/codeindex.js preflight --repo /path/to/repository --json
+node bin/codeindex.js index --repo /path/to/repository --store /path/to/index --require-source --progress
 node bin/codeindex.js inspect --store /path/to/index
+node bin/codeindex.js outline --store /path/to/index --path src/lib/indexer.js --json
+node bin/codeindex.js slice --store /path/to/index --path src/lib/indexer.js --start-line 1 --end-line 40 --json
 node bin/codeindex.js query --store /path/to/index --query "vfs_open"
 node bin/codeindex.js query --store /path/to/index --query "what does vfs_open call"
 node bin/codeindex.js ranges --store /path/to/index \
@@ -50,8 +53,10 @@ node bin/codeindex.js update --repo /path/to/repository --store /path/to/index -
 ## 能力与数据
 
 - **C/C++**：Ctags 提取函数、声明、类型、宏、字段和作用域。Cscope 提供调用者、被调用者和引用查询，include 与继承事实保存在 SQLite。
+- **Java / Go / PHP / Rust**：Universal Ctags 提取包/命名空间、类/结构体/Trait/接口、方法与函数；自动补全块结束行（兼容无 `end` 字段的 PHP/Rust），并以词法扫描补充 `imports` 与 `calls` 关系至 SQLite，支持 `query`、`outline`、`slice` 与 `ranges` 遍历。
 - **Python**：CPython AST 提取类、函数、类型别名、导入、调用和继承，缓存每文件行布局，有界并行处理批次。
 - **JavaScript/TypeScript**：使用 TypeScript 5.9.3 的语法 AST，支持泛型、箭头函数、嵌套声明、JSX/TSX 和模板插值。关系保持语法级语义。
+- **形态预检与三态治理**：`preflight`（及 `index --require-source`）在建库前快速探测文本/代码比例，非源码目录直接熔断；`query`、`outline`、`slice` 统一返回 `queryState`（`hit`、`not_found`、`partial`、`error`）与结构化 `governance`。
 - **导航与搜索**：SQLite FTS5 分别索引符号元数据、路径和完整正文。所有纳入的文本均可检索，包括未支持语言和解析失败文件。
 - **证据**：原生工具读取快照文件，查询读取同一快照的源码 blob。工作区修改或删除后，已发布快照仍可查询。Ctags 范围以行为粒度，返回片段的字节范围与实际内容一致。
 - **增量**：克隆旧数据库，只删除和重建变化文件的 SQL 事实，未变化文件复用源码。Cscope 15.9 在已验证的路径条件下复用旧交叉引用记录，其余情况全量构建。
@@ -64,9 +69,12 @@ node bin/codeindex.js update --repo /path/to/repository --store /path/to/index -
 
 | 命令 | 行为 |
 | --- | --- |
-| `index` | 完整构建、校验并原子发布新快照 |
+| `preflight` | 索引前形态预检，统计文本/语言/二进制占比并在非源码目标时熔断（退出码 `2`） |
+| `index` | 完整构建、校验并原子发布新快照（支持 `--require-source` 预检熔断） |
 | `update` | 复用未变化事实；满足无变化条件时直接返回已发布快照 |
 | `inspect` | 查看清单、覆盖和存储计数 |
+| `outline` | 按仓库相对路径返回文件内嵌套符号树与精确起止行号（零源码读取） |
+| `slice` | 按路径与行号区间（默认上限 200 行）从快照读取带 SHA-256 校验的源码片段 |
 | `query` | 查询符号、关系和固定版本的源码证据 |
 | `ranges` | 查询入口下游并按文件聚合源码行范围，返回未解析调用和快照引用 |
 | `ranges-batch` | 以固定仓库/快照单进程处理 JSONL 范围请求，逐行输出完整结果和指标 |
@@ -111,7 +119,15 @@ node bin/codeindex.js benchmark \
   --output benchmarks/results/pageindex-native.json
 ```
 
-当前代码测试套件已通过 125 项测试，并核验三个真实项目共 171,129 个文件的完整正文。符号文件命中、声明行证据及原生调用能力分别统计，历史 0.4 验收结果见 [解析可靠性与正文检索验收](benchmarks/parser-reliability.md)。历史 Linux 与 PageIndex 结果保存在 [benchmarks/results](benchmarks/results)。
+当前代码测试套件已通过 139 项测试（共 140 项，1 项可选外部 heldout 样本跳过），并核验三个真实项目共 171,129 个文件的完整正文。符号文件命中、声明行证据及原生调用能力分别统计，历史 0.4 验收结果见 [解析可靠性与正文检索验收](benchmarks/parser-reliability.md)。
+
+## 文档索引
+
+所有项目文档均可通过以下入口快速定位：
+
+- **运行契约与技术架构**：[原生索引运行说明](docs/native-index.md) — 快照格式、多语言解析、并行度、异步 API、`preflight`/`outline`/`slice` 与 `queryState` 治理契约、更新成本与回归测试入口。
+- **Agent 集成指南**：[CodeIndex Skill](skills/codeindex/SKILL.md) — 面向代码助手的索引准备、形态预检、查询原语与证据核验规范。
+- **基准与实验索引**：[基准结果总览](benchmarks/README.md) — 汇总全部版本基准报告、工具横评及可复现实验运行器。
 
 以下报告保留各自版本和测量口径：
 

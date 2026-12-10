@@ -1,6 +1,6 @@
 # 原生索引运行说明
 
-CodeIndex 0.4 使用紧凑 SQLite 保存完整正文、符号与轻量关系，并通过 Cscope 查询 C/C++ 交叉引用。扫描并冻结源码后，符号构建与 Cscope 并行执行，全部任务结束并通过校验后原子发布。
+CodeIndex 0.4 使用紧凑 SQLite 保存完整正文、符号与轻量关系，C/C++ 通过 Ctags 与 Cscope 查询交叉引用，Java/Go/PHP/Rust 通过 Ctags 结合块区间补全与词法关系提取写入 SQLite。扫描前可通过 `preflightRepository`（或 `--require-source`）快速判定源码形态，扫描并冻结源码后，符号构建与 Cscope 并行执行，全部任务结束并通过校验后原子发布。
 
 ## 构建与发布
 
@@ -63,6 +63,8 @@ node benchmarks/compare-ranges-batch.mjs \
   --min-improvement 0.5
 ```
 
+`outlineFile`（CLI `outline`）按仓库相对路径返回文件内嵌套符号树与起止行号，不读取源码 blob；`sliceFile`（CLI `slice`）按指定行区间（默认上限 `maxLines=200`、硬上限 `500`）从已校验 SHA-256 的 `source/<digest>` 读取有界源码片段。`queryIndex`、`outlineFile`、`sliceFile` 均返回统一的 `queryState`（`'hit' | 'not_found' | 'partial'`）与 `governance` 结构，CLI 在 `--json` 模式下遇到故障统一向 stderr 输出 `queryState: 'error'` 的结构化 JSON。
+
 `--metadata-only` 读取查询数据库和必要的原生交叉引用产物。源码证据阶段按需读取 blob，验证 SHA-256，再按预算裁剪。输出 `startByte/endByte` 对应实际返回的 UTF-8 内容，默认最多 60 行。正文证据通过 FTS 实际高亮位置定位，`match` 保存完整匹配范围，超出行预算时 `truncated=true`。Ctags 位置以源码行为粒度；Python/JS/TS 解析器统一提供 UTF-16 列，由构建器转换为 UTF-8 字节。
 
 `stats.relations` 只统计 SQL 关系。`native.files` 是 C/C++ 主要输入数，`native.indexedFiles` 是 Cscope 实际文件数。Cscope 允许沿已保存文件白名单内的 include 扩展；统计交叉引用范围时应使用实际文件数。
@@ -95,6 +97,9 @@ node bin/codeindex.js export --store /path/to/index --output /path/to/empty-audi
 实际 0.4 验收环境为 Node 24.13.1 / 22.23.2、CPython 3.14.2、TypeScript 5.9.3。完整正文、三项目构建、增量恢复和已知 C++ 查询缺口见 [解析可靠性验收](../benchmarks/parser-reliability.md)。
 
 - `test/content-search.test.js`：正文短语、真实命中字节证据、metadata-only、精确名称候选、增删改名与旧读者。
+- `test/multilang-symbols.test.js`：Java/Go/PHP/Rust 符号规范化、块结束行补全、导入/调用关系、`ranges` 与增量更新。
+- `test/primitives.test.js`：`outlineFile` 嵌套结构概览、`sliceFile` 有界切片与 SHA-256 校验，及 CLI `outline`/`slice`。
+- `test/governance-preflight.test.js`：`preflightRepository`、`index --require-source` 熔断、统一 `queryState` 三态与 JSON 错误契约。
 - `test/javascript-ast.test.js`、`test/python-ast.test.js`：真实 AST 语法、词法父节点、调用、运行时边界与布局缓存。
 - `test/parser-protocol.test.js`、`test/parser-coordinates.test.js`：协议错误、越界坐标、LF/UTF-16/UTF-8 转换、特殊换行及删除最后一个 Python 输入。
 - `test/performance.test.js`：并行等价、宏尾部及跨行字符串引用、连续秒级增量、旧快照不变和取消清理。

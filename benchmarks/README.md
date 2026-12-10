@@ -10,7 +10,13 @@ CPython、VS Code、LLVM 上的四工具重复测量、覆盖、证据及更新�
 
 0.2 原生后端的 Linux 全量、增量、查询与资源验证见 [linux-native.md](linux-native.md)，PageIndex 回归见 [pageindex-native.json](results/pageindex-native.json)。下文保留早期版本的测量数据，各结果按对应后端与产物范围解释。
 
-基准使用 CodeIndex 的确定性查询与 `rg` 全仓库扫描对比。`CodeIndex` 的查询时间不含首次加载或索引构建，源码上下文统计包含返回给后续模型的证据片段。完整 JSON 报告保存在当前目录。
+基准使用 CodeIndex 的确定性查询与 `rg` 全仓库扫描对比。`CodeIndex` 的查询时间不含首次加载或索引构建，源码上下文统计包含返回给后续模型的证据片段。完整 JSON 报告保存在 [results](results/)。
+
+## 专项与运行器索引
+
+- [跨文件关系能力验证](cross-file-validation.md)：PageIndex 跨文件调用/导入第一跳与第二跳最小能力核验。
+- [CodeIndex 与 Graphify 对比](graphify-comparison.md)：Graphify 产品边界、公开基准与可量化横评指标。
+- 运行器说明：[reliability](reliability/README.md)、[heldout](heldout/README.md)、[competitors](competitors/README.md)、[performance](performance/README.md)。
 
 ## PageIndex
 

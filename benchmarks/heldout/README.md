@@ -1,6 +1,6 @@
 # 未参与调优项目的横向对比
 
-本轮复用 [代码索引工具对比验证 Flow](../../docs/flows/index-tool-comparison/FLOW.md)，检验 CodeIndex 0.3 的收益能否推广到 VS Code、CPython 和 LLVM。选择版本、题目和预算后冻结配置，性能结果用于检验假设，任何工具的失败和未命中均保留。
+本轮沿用代码索引工具对比验证口径，检验 CodeIndex 0.3 的收益能否推广到 VS Code、CPython 和 LLVM。选择版本、题目和预算后冻结配置，性能结果用于检验假设，任何工具的失败和未命中均保留。
 
 ## 固定范围
 

@@ -1,7 +1,7 @@
 ---
 name: codeindex
 description: 使用 CodeIndex 定位陌生仓库中的符号、正文、语法调用关系和入口下游源码范围，为跨文件理解、缺陷定位和修改前影响分析提供绑定快照的代码证据。适用于已有索引或需要反复检索的大仓库，并核验索引新鲜度、覆盖缺口及当前工作区源码。
-compatibility: 需要 shell 和 CodeIndex CLI，Node.js 22.16+（22.x）或 24+。Python 输入需要 CPython 3.14+，C/C++ 输入需要 Universal Ctags 和 Cscope。
+compatibility: 需要 shell 和 CodeIndex CLI，Node.js 22.16+（22.x）或 24+。Python 输入需要 CPython 3.14+，C/C++/Java/Go/PHP/Rust 输入需要 Universal Ctags，C/C++ 交叉引用需要 Cscope。
 ---
 
 # CodeIndex 代码上下文
@@ -23,7 +23,8 @@ CLI=(node "$CODEINDEX_ROOT/bin/codeindex.js")
 REPO_KEY="$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex"))' "$REPO")"
 STORE="${XDG_CACHE_HOME:-$HOME/.cache}/codeindex/$REPO_KEY"
 
-"${CLI[@]}" update --repo "$REPO" --store "$STORE" --json
+"${CLI[@]}" preflight --repo "$REPO" --json
+"${CLI[@]}" update --repo "$REPO" --store "$STORE" --require-source --json
 "${CLI[@]}" inspect --store "$STORE"
 ```
 
@@ -40,7 +41,11 @@ STORE="${XDG_CACHE_HOME:-$HOME/.cache}/codeindex/$REPO_KEY"
 将用户问题提炼成具体符号、源码短语或关系目标，每次查询聚焦一个目标。助手直接消费 JSON，无需使用 `--llm`。
 
 ```bash
-# 精确符号或相关路径
+# 文件内结构概览（零源码读取）与有界源码切片
+"${CLI[@]}" outline --store "$STORE" --path "src/lib/indexer.js" --json
+"${CLI[@]}" slice --store "$STORE" --path "src/lib/indexer.js" --start-line 1 --end-line 40 --json
+
+# 精确符号或相关路径（先返回 queryState: hit|not_found|partial|error）
 "${CLI[@]}" query --store "$STORE" --query "DisposableStore" --mode symbol --json
 
 # 函数体、注释或文档中的短语
