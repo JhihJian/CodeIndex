@@ -29,8 +29,8 @@ function usage() {
   query     --store PATH --query TEXT [--metadata-only] [--mode auto|symbol|content] [--llm --provider NAME --model NAME]
   outline   --store PATH --path FILE [--include-module] [--repo-id ID] [--json]
   slice     --store PATH --path FILE [--start-line N] [--end-line N] [--max-lines N] [--repo-id ID] [--json]
-  ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--snapshot-id ID] [--repo-id ID] [--json]
-  ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--native-cache-limit N] [--repo-id ID] [--metrics-output PATH] [--json]
+  ranges    --store PATH --entry JSON [--repository PATH] [--max-depth N] [--max-nodes N] [--semantic] [--snapshot-id ID] [--repo-id ID] [--json]
+  ranges-batch --store PATH --requests JSONL --output JSONL [--repository PATH] [--snapshot-id ID] [--timeout-ms N] [--native-cache-limit N] [--semantic] [--repo-id ID] [--metrics-output PATH] [--json]
   export    --store PATH --output PATH [--repo-id ID]
   benchmark --repo PATH --store PATH --questions FILE [--output FILE] [--force]
 `);
@@ -124,7 +124,8 @@ try {
         snapshotId: options.snapshotid || request.snapshotId,
         indexVersion: options.indexversion || request.indexVersion,
         maxDepth: options.maxdepth === undefined ? request.maxDepth : Number(options.maxdepth),
-        maxNodes: options.maxnodes === undefined ? request.maxNodes : Number(options.maxnodes) });
+        maxNodes: options.maxnodes === undefined ? request.maxNodes : Number(options.maxnodes),
+        semantic: Boolean(options.semantic || request.semantic) });
     } finally { index.close(); }
     jsonOrPrint(result, true);
   } else if (options.command === 'ranges-batch') {
@@ -141,7 +142,8 @@ try {
     let report;
     try {
       report = querySourceRangesBatch(index, requests, { repository: options.repository, snapshotId: options.snapshotid,
-        timeoutMs: options.timeoutms === undefined ? undefined : Number(options.timeoutms), nativeCacheLimit: options.nativecachelimit === undefined ? undefined : Number(options.nativecachelimit), signal: controller.signal });
+        timeoutMs: options.timeoutms === undefined ? undefined : Number(options.timeoutms), nativeCacheLimit: options.nativecachelimit === undefined ? undefined : Number(options.nativecachelimit),
+        semantic: Boolean(options.semantic), signal: controller.signal });
     } finally {
       process.removeListener('SIGINT', onInterrupt);
       index.close();

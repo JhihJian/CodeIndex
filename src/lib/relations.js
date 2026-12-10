@@ -105,7 +105,9 @@ export function attachRelations(index, options = {}) {
     if (qualifiedSuffix && source && !isNative(source)) {
       for (const base of [namePrefix.replaceAll('.', '/'), path.posix.join(path.posix.dirname(source.path), namePrefix.replaceAll('.', '/'))]) {
         for (const extension of ['.py', '.js', '.ts', '/__init__.py', '.java', '.go', '.php', '.rs', '/mod.rs']) {
-          const matching = findSymbols({ name, path: base + extension, kinds, languages, limit: 2 }, queryContext);
+          const candidatePath = base + extension;
+          if (!index.getFile(candidatePath)) continue;
+          const matching = findSymbols({ name, path: candidatePath, kinds, languages, limit: 2 }, queryContext);
           if (matching.length) return unique(matching);
         }
       }

@@ -4,6 +4,7 @@ import { gitContext } from './git.js';
 import { hashBytes, hashText, stableJson } from './hash.js';
 import { scanRepository } from './fs.js';
 import { assignmentMatches, buildSourceFactCatalog } from './source-facts.js';
+import { createSemanticCache, resolveSemanticCalls } from './semantic-ts.js';
 
 const FUNCTION_KINDS = ['function', 'async_function', 'method'];
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/u;
@@ -425,6 +426,8 @@ export function querySourceRanges(index, request = {}, internal = {}) {
   const traversalStarted = performance.now();
   const sourceCache = context?.sourceCache || new Map();
   const filesCache = context?.filesCache || { value: null };
+  const semantic = Boolean(input.semantic);
+  const semanticCache = context?.semanticCache || (semantic ? createSemanticCache() : null);
   addLocation(locations, entry);
 
   const addUnresolved = (relation, reason) => {
@@ -443,18 +446,50 @@ export function querySourceRanges(index, request = {}, internal = {}) {
       ...fallback,
     ]).sort(relationSort);
     count(context, 'relationsVisited', relations.length);
+    const resolvedByRelation = new Map();
+    const pendingSemantic = [];
+    const isJsTs = ['javascript', 'typescript'].includes(current.symbol.language);
     for (const relation of relations) {
       checkExecution(context);
       addLocation(locations, null, relation);
       let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
-      const inferenceStarted = performance.now();
-      const indirect = resolveIndirect(index, relation, sourceCache, filesCache, context);
-      count(context, 'indirectTargetMs', performance.now() - inferenceStarted);
-      if (indirect.targets.length) targets.push(...indirect.targets);
+      let indirect = { targets: [], reason: null };
+      if (!isJsTs) {
+        const inferenceStarted = performance.now();
+        indirect = resolveIndirect(index, relation, sourceCache, filesCache, context);
+        count(context, 'indirectTargetMs', performance.now() - inferenceStarted);
+        if (indirect.targets.length) targets.push(...indirect.targets);
+      }
       targets = [...new Map(targets.map((target) => [target.symbolId, target])).values()];
+      resolvedByRelation.set(relation, { targets, indirect });
+      if (!targets.length && semantic && isJsTs) pendingSemantic.push(relation);
+    }
+    const semanticOutcomes = pendingSemantic.length
+      ? resolveSemanticCalls(index, current.symbol.path, pendingSemantic, {
+        readSnapshot: (filePath) => sourceFor(index, filePath, sourceCache, context)?.source ?? null,
+        findSymbols: (query) => findSymbols(index, query, context),
+        cache: semanticCache,
+        stats: context?.queryStats || null,
+      })
+      : null;
+    for (const relation of relations) {
+      checkExecution(context);
+      const entryData = resolvedByRelation.get(relation);
+      let targets = entryData.targets;
+      let semanticOutcome = null;
+      if (!targets.length && semanticOutcomes) {
+        semanticOutcome = semanticOutcomes.get(relation.relation_id || `${relation.start_line}:${relation.target_name}`) || null;
+        if (semanticOutcome?.status === 'resolved' && semanticOutcome.targets?.length) {
+          targets = semanticOutcome.targets;
+        }
+      }
       if (!targets.length) {
         const reasonStarted = performance.now();
-        addUnresolved(relation, indirect.reason || '目标函数不在当前索引中或存在多个定义');
+        if (semanticOutcome?.status === 'external') {
+          addUnresolved({ ...relation, status: 'external' }, semanticOutcome.reason);
+        } else {
+          addUnresolved(relation, entryData.indirect.reason || '目标函数不在当前索引中或存在多个定义');
+        }
         count(context, 'indirectReasonMs', performance.now() - reasonStarted);
         continue;
       }
@@ -522,11 +557,13 @@ function normalizedBatchRequest(row, index) {
   const maxDepth = row.max_depth ?? row.maxDepth ?? nested.max_depth ?? nested.maxDepth;
   const maxNodes = row.max_nodes ?? row.maxNodes ?? nested.max_nodes ?? nested.maxNodes;
   const timeoutMs = row.timeout_ms ?? row.timeoutMs ?? nested.timeout_ms ?? nested.timeoutMs;
+  const semantic = row.semantic ?? nested.semantic;
   return { queryId, entryId, attempt: row.attempt ?? null,
     request: { entry, repository: repository ?? null, snapshotId: snapshotId ?? index.manifest.snapshotId,
       indexVersion: indexVersion ?? index.manifest.schema, parserVersion: parserVersion ?? index.manifest.parserVersion,
       maxDepth: maxDepth === undefined ? null : Number(maxDepth), maxNodes: maxNodes === undefined ? null : Number(maxNodes),
-      timeoutMs: timeoutMs === undefined ? null : Number(timeoutMs) } };
+      timeoutMs: timeoutMs === undefined ? null : Number(timeoutMs),
+      ...(semantic !== undefined ? { semantic: Boolean(semantic) } : {}) } };
 }
 
 function validateBatchRequests(index, requests, options) {
@@ -576,6 +613,7 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
   if (repositories.size > 1) fail('repository_mismatch', '批量请求混用了不同源码仓库');
   const context = { snapshotId: validation.expectedSnapshot, repositoryVerified: true,
     sourceCache: new Map(), symbolCache: new Map(), relationResults: new Map(), indirectResults: new Map(), fallbackResults: new Map(), filesCache: { value: null }, nativeCache: new Map(), nativeCacheLimit,
+    semanticCache: createSemanticCache(),
     signal: inputOptions.signal || null, timeoutMs: null, deadline: null, queryStats: null };
   const started = performance.now();
   const results = [];
@@ -591,6 +629,7 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
       try {
         if (timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) fail('invalid_limit', 'timeoutMs 必须是非负有限数');
         result = querySourceRanges(index, { ...item.request,
+          semantic: item.request.semantic ?? Boolean(inputOptions.semantic),
           maxDepth: item.request.maxDepth === null ? undefined : item.request.maxDepth,
           maxNodes: item.request.maxNodes === null ? undefined : item.request.maxNodes }, { context });
       } catch (caught) {
@@ -610,7 +649,8 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
             traversal_ms: context.queryStats.traversalMs || 0, fallback_ms: context.queryStats.fallbackMs || 0,
             indirect_target_ms: context.queryStats.indirectTargetMs || 0, indirect_reason_ms: context.queryStats.indirectReasonMs || 0,
             relation_assembly_ms: context.queryStats.relationAssemblyMs || 0, native_query_ms: context.queryStats.nativeQueryMs || 0,
-            source_read_ms: context.queryStats.sourceReadMs || 0, source_fact_build_ms: context.queryStats.sourceFactBuildMs || 0 } },
+            source_read_ms: context.queryStats.sourceReadMs || 0, source_fact_build_ms: context.queryStats.sourceFactBuildMs || 0,
+            semantic_ms: context.queryStats.semanticMs || 0 } },
         resource: { nodes_visited: context.queryStats.nodesVisited || 0, relations_visited: context.queryStats.relationsVisited || 0,
           related_source_ranges: result?.related_source_ranges?.length || 0, unresolved: result?.unresolved?.length || 0,
           native_queries: context.queryStats.nativeQueryCount || 0, native_cache_hits: context.queryStats.nativeCacheHits || 0,
@@ -618,14 +658,17 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
           sql_relation_rows: context.queryStats.sqlRelationRows || 0,
           native_relation_rows: context.queryStats.nativeRelationRows || 0, source_reads: context.queryStats.sourceReadCount || 0,
           source_read_bytes: context.queryStats.sourceReadBytes || 0, source_scan_files: context.queryStats.sourceScanFiles || 0,
-          source_scan_bytes: context.queryStats.sourceScanBytes || 0 },
+          source_scan_bytes: context.queryStats.sourceScanBytes || 0,
+          semantic_queries: context.queryStats.semanticQueries || 0, semantic_resolved: context.queryStats.semanticResolved || 0,
+          semantic_external: context.queryStats.semanticExternal || 0 },
         cache: { source_hits: context.queryStats.sourceCacheHits || 0, source_misses: context.queryStats.sourceCacheMisses || 0,
           symbol_hits: context.queryStats.symbolCacheHits || 0, symbol_misses: context.queryStats.symbolCacheMisses || 0,
           indirect_hits: context.queryStats.indirectCacheHits || 0, indirect_misses: context.queryStats.indirectCacheMisses || 0,
           fallback_hits: context.queryStats.fallbackCacheHits || 0, fallback_misses: context.queryStats.fallbackCacheMisses || 0,
           relation_symbol_hits: context.queryStats.relationSymbolCacheHits || 0, relation_symbol_misses: context.queryStats.relationSymbolCacheMisses || 0,
           relation_hits: (context.queryStats.relationCacheHits || 0) + (context.queryStats.relationQueryCacheHits || 0),
-          relation_misses: (context.queryStats.relationCacheMisses || 0) + (context.queryStats.relationQueryCacheMisses || 0) },
+          relation_misses: (context.queryStats.relationCacheMisses || 0) + (context.queryStats.relationQueryCacheMisses || 0),
+          semantic_hits: context.queryStats.semanticCacheHits || 0, semantic_misses: context.queryStats.semanticCacheMisses || 0 },
         source_ref: sourceRef, related_source_ranges: result?.related_source_ranges || [], unresolved: result?.unresolved || [], limitations: error?.details?.limitations || [] };
       if (error) row.error = batchError(error);
       JSON.stringify(row);
@@ -643,6 +686,9 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
     context.filesCache.sourceFacts = null;
     context.filesCache.registeredTargets = null;
     context.nativeCache.clear();
+    context.semanticCache.programs.clear();
+    context.semanticCache.fileSymbols.clear();
+    context.semanticCache.workspacePackages = null;
     context.queryStats = null;
   }
   const sum = (selector) => results.reduce((total, row) => total + selector(row), 0);
@@ -659,5 +705,6 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
         fallback: sum((row) => row.timing.phases.fallback_ms), indirect_target: sum((row) => row.timing.phases.indirect_target_ms),
         indirect_reason: sum((row) => row.timing.phases.indirect_reason_ms), relation_assembly: sum((row) => row.timing.phases.relation_assembly_ms),
         native_query: sum((row) => row.timing.phases.native_query_ms), source_read: sum((row) => row.timing.phases.source_read_ms),
-        source_fact_build: sum((row) => row.timing.phases.source_fact_build_ms) } } };
+        source_fact_build: sum((row) => row.timing.phases.source_fact_build_ms),
+        semantic: sum((row) => row.timing.phases.semantic_ms) } } };
 }
