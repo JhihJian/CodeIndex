@@ -1,0 +1,10 @@
+services:
+  codeindex:
+    build: .
+    image: codeindex:0.4.0
+    environment:
+      - CODEINDEX_WORKERS=${CODEINDEX_WORKERS:-4}
+    volumes:
+      - ${CODEINDEX_REPO:-.}:/workspace/repo:ro
+      - ${CODEINDEX_STORE:-./.data/docker-store}:/workspace/store
+    command: ["help"]

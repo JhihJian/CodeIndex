@@ -24,6 +24,15 @@ npm test
 
 可通过 `CODEINDEX_CTAGS`、`CODEINDEX_CSCOPE` 指定可执行文件。`index/update` 也支持 `--ctags PATH --cscope PATH`，`query` 支持 `--cscope PATH`。纯 Python/JS/TS 仓库无需这两个原生工具。
 
+也可直接使用 Docker Compose 运行，无需在宿主机安装 Node.js 24、CPython 3.14 或原生工具链：
+
+```bash
+docker compose build
+CODEINDEX_REPO=/path/to/repository CODEINDEX_STORE=/path/to/index docker compose run --rm codeindex preflight --repo /workspace/repo --json
+```
+
+完整容器化配置与命令说明见 [Docker 部署指南](docs/docker.md) 与 [docker-compose.yml](docker-compose.yml)。
+
 ## 快速开始
 
 ```bash
@@ -126,6 +135,7 @@ node bin/codeindex.js benchmark \
 所有项目文档均可通过以下入口快速定位：
 
 - **运行契约与技术架构**：[原生索引运行说明](docs/native-index.md) — 快照格式、多语言解析、并行度、异步 API、`preflight`/`outline`/`slice` 与 `queryState` 治理契约、更新成本与回归测试入口。
+- **容器化部署与 Docker Compose 使用指南**：[Docker 部署指南](docs/docker.md) — 基础镜像选型、Docker Compose 快速上手、卷挂载与资源限制说明。
 - **Agent 集成指南**：[CodeIndex Skill](skills/codeindex/SKILL.md) — 面向代码助手的索引准备、形态预检、查询原语与证据核验规范。
 - **基准与实验索引**：[基准结果总览](benchmarks/README.md) — 汇总全部版本基准报告、工具横评及可复现实验运行器。
 
