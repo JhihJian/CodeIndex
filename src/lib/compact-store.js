@@ -399,8 +399,16 @@ export function openCompactStore(snapshotDir, manifest = {}) {
       }));
       return [...symbols, ...files].sort((a, b) => a.rank - b.rank).slice(0, limit);
     },
-    searchContent(query, limit = 12) {
+    searchContent(query, limit = 12, { matchMode = 'phrase' } = {}) {
       if (!/[\p{L}\p{N}]/u.test(query) || limit <= 0) return [];
+      if (matchMode === 'any' || matchMode === 'terms') {
+        const terms = [...new Set(String(query).split(/[^\p{L}\p{N}_$]+/u).filter(Boolean))].slice(0, 64);
+        if (!terms.length) return [];
+        const ftsQuery = terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' OR ');
+        return db.prepare(`SELECT f.public_id AS fileId,f.path,f.digest,bm25(source_fts) AS rank,-bm25(source_fts) AS score
+          FROM source_fts JOIN files f ON f.id=source_fts.rowid
+          WHERE source_fts MATCH ? ORDER BY rank,f.path LIMIT ?`).all(ftsQuery, limit);
+      }
       return db.prepare(`SELECT f.public_id AS fileId,f.path,f.digest,bm25(source_fts) AS rank
         FROM source_fts JOIN files f ON f.id=source_fts.rowid
         WHERE source_fts MATCH ? ORDER BY rank,f.path LIMIT ?`).all(contentPhrase(query), limit);

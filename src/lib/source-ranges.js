@@ -412,8 +412,12 @@ export function querySourceRanges(index, request = {}, internal = {}) {
   checkExecution(context);
   const maxDepth = input.maxDepth === undefined ? MAX_DEPTH : Number(input.maxDepth);
   const maxNodes = input.maxNodes === undefined ? MAX_NODES : Number(input.maxNodes);
+  const direction = input.direction === undefined ? 'downstream' : String(input.direction);
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 0) fail('invalid_limit', 'maxDepth 必须是非负整数');
   if (!Number.isSafeInteger(maxNodes) || maxNodes < 1) fail('invalid_limit', 'maxNodes 必须是正整数');
+  if (!['downstream', 'upstream', 'both'].includes(direction)) {
+    fail('invalid_direction', 'direction 必须是 downstream、upstream 或 both');
+  }
   index.beginQuery?.();
   const entryStarted = performance.now();
   const entry = resolveEntry(index, input.entry, context);
@@ -434,85 +438,101 @@ export function querySourceRanges(index, request = {}, internal = {}) {
     const item = unresolved(relation, reason);
     unresolvedRows.set(`${item.path}:${item.line}:${item.symbol}:${item.reason}`, item);
   };
+  const visitNeighbor = (target, relation, depth) => {
+    if (visited.has(target.symbolId)) {
+      addLocation(locations, target, relation);
+      return;
+    }
+    if (depth >= maxDepth) {
+      addLocation(locations, target, relation);
+      visited.add(target.symbolId);
+      symbols.set(target.symbolId, target);
+      addUnresolved(relation, `达到最大递归深度 ${maxDepth}`);
+      return;
+    }
+    if (symbols.size >= maxNodes) {
+      addUnresolved(relation, `达到最大节点数 ${maxNodes}`);
+      return;
+    }
+    addLocation(locations, target, relation);
+    visited.add(target.symbolId);
+    symbols.set(target.symbolId, target);
+    queue.push({ symbol: target, depth: depth + 1 });
+  };
   while (queue.length) {
     checkExecution(context);
     const current = queue.shift();
     count(context, 'nodesVisited');
-    const fallbackStarted = performance.now();
-    const fallback = fallbackCalls(index, current.symbol, sourceCache, context);
-    count(context, 'fallbackMs', performance.now() - fallbackStarted);
-    const relations = mergeRelations([
-      ...index.getRelationsForSource(current.symbol.symbolId, ['calls'], context),
-      ...fallback,
-    ]).sort(relationSort);
-    count(context, 'relationsVisited', relations.length);
-    const resolvedByRelation = new Map();
-    const pendingSemantic = [];
-    const isJsTs = ['javascript', 'typescript'].includes(current.symbol.language);
-    for (const relation of relations) {
-      checkExecution(context);
-      addLocation(locations, null, relation);
-      let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
-      let indirect = { targets: [], reason: null };
-      if (!isJsTs) {
-        const inferenceStarted = performance.now();
-        indirect = resolveIndirect(index, relation, sourceCache, filesCache, context);
-        count(context, 'indirectTargetMs', performance.now() - inferenceStarted);
-        if (indirect.targets.length) targets.push(...indirect.targets);
+    if (direction === 'downstream' || direction === 'both') {
+      const fallbackStarted = performance.now();
+      const fallback = fallbackCalls(index, current.symbol, sourceCache, context);
+      count(context, 'fallbackMs', performance.now() - fallbackStarted);
+      const relations = mergeRelations([
+        ...index.getRelationsForSource(current.symbol.symbolId, ['calls'], context),
+        ...fallback,
+      ]).sort(relationSort);
+      count(context, 'relationsVisited', relations.length);
+      const resolvedByRelation = new Map();
+      const pendingSemantic = [];
+      const isJsTs = ['javascript', 'typescript'].includes(current.symbol.language);
+      for (const relation of relations) {
+        checkExecution(context);
+        addLocation(locations, null, relation);
+        let targets = relation.target_id ? [index.getSymbol(relation.target_id)].filter(Boolean) : [];
+        let indirect = { targets: [], reason: null };
+        if (!isJsTs) {
+          const inferenceStarted = performance.now();
+          indirect = resolveIndirect(index, relation, sourceCache, filesCache, context);
+          count(context, 'indirectTargetMs', performance.now() - inferenceStarted);
+          if (indirect.targets.length) targets.push(...indirect.targets);
+        }
+        targets = [...new Map(targets.map((target) => [target.symbolId, target])).values()];
+        resolvedByRelation.set(relation, { targets, indirect });
+        if (!targets.length && semantic && isJsTs) pendingSemantic.push(relation);
       }
-      targets = [...new Map(targets.map((target) => [target.symbolId, target])).values()];
-      resolvedByRelation.set(relation, { targets, indirect });
-      if (!targets.length && semantic && isJsTs) pendingSemantic.push(relation);
+      const semanticOutcomes = pendingSemantic.length
+        ? resolveSemanticCalls(index, current.symbol.path, pendingSemantic, {
+          readSnapshot: (filePath) => sourceFor(index, filePath, sourceCache, context)?.source ?? null,
+          findSymbols: (query) => findSymbols(index, query, context),
+          cache: semanticCache,
+          stats: context?.queryStats || null,
+        })
+        : null;
+      for (const relation of relations) {
+        checkExecution(context);
+        const entryData = resolvedByRelation.get(relation);
+        let targets = entryData.targets;
+        let semanticOutcome = null;
+        if (!targets.length && semanticOutcomes) {
+          semanticOutcome = semanticOutcomes.get(relation.relation_id || `${relation.start_line}:${relation.target_name}`) || null;
+          if (semanticOutcome?.status === 'resolved' && semanticOutcome.targets?.length) {
+            targets = semanticOutcome.targets;
+          }
+        }
+        if (!targets.length) {
+          const reasonStarted = performance.now();
+          if (semanticOutcome?.status === 'external') {
+            addUnresolved({ ...relation, status: 'external' }, semanticOutcome.reason);
+          } else {
+            addUnresolved(relation, entryData.indirect.reason || '目标函数不在当前索引中或存在多个定义');
+          }
+          count(context, 'indirectReasonMs', performance.now() - reasonStarted);
+          continue;
+        }
+        for (const target of targets) visitNeighbor(target, relation, current.depth);
+      }
     }
-    const semanticOutcomes = pendingSemantic.length
-      ? resolveSemanticCalls(index, current.symbol.path, pendingSemantic, {
-        readSnapshot: (filePath) => sourceFor(index, filePath, sourceCache, context)?.source ?? null,
-        findSymbols: (query) => findSymbols(index, query, context),
-        cache: semanticCache,
-        stats: context?.queryStats || null,
-      })
-      : null;
-    for (const relation of relations) {
-      checkExecution(context);
-      const entryData = resolvedByRelation.get(relation);
-      let targets = entryData.targets;
-      let semanticOutcome = null;
-      if (!targets.length && semanticOutcomes) {
-        semanticOutcome = semanticOutcomes.get(relation.relation_id || `${relation.start_line}:${relation.target_name}`) || null;
-        if (semanticOutcome?.status === 'resolved' && semanticOutcome.targets?.length) {
-          targets = semanticOutcome.targets;
-        }
-      }
-      if (!targets.length) {
-        const reasonStarted = performance.now();
-        if (semanticOutcome?.status === 'external') {
-          addUnresolved({ ...relation, status: 'external' }, semanticOutcome.reason);
-        } else {
-          addUnresolved(relation, entryData.indirect.reason || '目标函数不在当前索引中或存在多个定义');
-        }
-        count(context, 'indirectReasonMs', performance.now() - reasonStarted);
-        continue;
-      }
-      for (const target of targets) {
-        if (visited.has(target.symbolId)) {
-          addLocation(locations, target, relation);
-          continue;
-        }
-        if (current.depth >= maxDepth) {
-          addLocation(locations, target, relation);
-          visited.add(target.symbolId);
-          symbols.set(target.symbolId, target);
-          addUnresolved(relation, `达到最大递归深度 ${maxDepth}`);
-          continue;
-        }
-        if (symbols.size >= maxNodes) {
-          addUnresolved(relation, `达到最大节点数 ${maxNodes}`);
-          continue;
-        }
-        addLocation(locations, target, relation);
-        visited.add(target.symbolId);
-        symbols.set(target.symbolId, target);
-        queue.push({ symbol: target, depth: current.depth + 1 });
+    if (direction === 'upstream' || direction === 'both') {
+      const incoming = index.getRelationsForTarget(current.symbol.symbolId, ['calls'], context)
+        .slice()
+        .sort(relationSort);
+      count(context, 'relationsVisited', incoming.length);
+      for (const relation of incoming) {
+        checkExecution(context);
+        addLocation(locations, null, relation);
+        const caller = relation.source_id ? index.getSymbol(relation.source_id) : null;
+        if (!caller) continue;
+        visitNeighbor(caller, relation, current.depth);
       }
     }
   }
@@ -558,12 +578,14 @@ function normalizedBatchRequest(row, index) {
   const maxNodes = row.max_nodes ?? row.maxNodes ?? nested.max_nodes ?? nested.maxNodes;
   const timeoutMs = row.timeout_ms ?? row.timeoutMs ?? nested.timeout_ms ?? nested.timeoutMs;
   const semantic = row.semantic ?? nested.semantic;
+  const direction = row.direction ?? nested.direction;
   return { queryId, entryId, attempt: row.attempt ?? null,
     request: { entry, repository: repository ?? null, snapshotId: snapshotId ?? index.manifest.snapshotId,
       indexVersion: indexVersion ?? index.manifest.schema, parserVersion: parserVersion ?? index.manifest.parserVersion,
       maxDepth: maxDepth === undefined ? null : Number(maxDepth), maxNodes: maxNodes === undefined ? null : Number(maxNodes),
       timeoutMs: timeoutMs === undefined ? null : Number(timeoutMs),
-      ...(semantic !== undefined ? { semantic: Boolean(semantic) } : {}) } };
+      ...(semantic !== undefined ? { semantic: Boolean(semantic) } : {}),
+      ...(direction !== undefined ? { direction: String(direction) } : {}) } };
 }
 
 function validateBatchRequests(index, requests, options) {
@@ -630,6 +652,7 @@ export function querySourceRangesBatch(index, requests = [], options = {}) {
         if (timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) fail('invalid_limit', 'timeoutMs 必须是非负有限数');
         result = querySourceRanges(index, { ...item.request,
           semantic: item.request.semantic ?? Boolean(inputOptions.semantic),
+          direction: item.request.direction ?? inputOptions.direction,
           maxDepth: item.request.maxDepth === null ? undefined : item.request.maxDepth,
           maxNodes: item.request.maxNodes === null ? undefined : item.request.maxNodes }, { context });
       } catch (caught) {
