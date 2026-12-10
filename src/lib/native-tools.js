@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runProcess, workerCount } from './build-jobs.js';
+import { linkOrCopy } from './fs.js';
 
 const SYSTEM_PATH = '/usr/bin:/bin';
 const ARTIFACTS = ['native/cscope.out', 'native/cscope.out.in', 'native/cscope.out.po', 'native/cscope.paths.json'];
@@ -309,14 +310,6 @@ function verifyArtifacts(snapshotDir, database = path.join(snapshotDir, ARTIFACT
   }
 }
 
-function copyArtifact(source, destination) {
-  try { fs.linkSync(source, destination); }
-  catch (error) {
-    if (error.code !== 'EXDEV') throw error;
-    fs.copyFileSync(source, destination, fs.constants.COPYFILE_FICLONE);
-  }
-}
-
 // The v15 trailer is uncompressed and enumerates the files actually indexed.
 // Read only the header and trailer, never the potentially multi-GB symbol database.
 function databaseFiles(database, { normalizeHeader = false } = {}) {
@@ -475,14 +468,7 @@ export async function buildCscope({ treeRoot, paths, allowedFiles, snapshotDir, 
       // contains only links to validated immutable snapshot files, never live files.
       const nativePath = aliases ? `${index}${path.extname(file)}` : symlinkView ? `tree/${file}` : file;
       mapping[nativePath] = file;
-      if (aliases) {
-        const target = path.join(buildRoot, nativePath);
-        try { fs.linkSync(path.join(root, file), target); }
-        catch (error) {
-          if (error.code !== 'EXDEV') throw error;
-          fs.copyFileSync(path.join(root, file), target, fs.constants.COPYFILE_FICLONE);
-        }
-      }
+      if (aliases) linkOrCopy(path.join(root, file), path.join(buildRoot, nativePath));
     }
     if (aliases) {
       // Includes resolve from Cscope's cwd. The temporary view may have a different
@@ -546,7 +532,7 @@ export function queryCscope({ snapshotDir, treeRoot, name, mode, tools, limit = 
       for (const suffix of ['', '.in', '.po']) {
         const source = suffix ? `${database}${suffix}` : database;
         const destination = suffix ? `${queryDatabase}${suffix}` : queryDatabase;
-        copyArtifact(source, destination);
+        linkOrCopy(source, destination);
       }
     }
     const queryArgs = ['-d', '-L', '-q', '-k'];

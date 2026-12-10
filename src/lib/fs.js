@@ -127,8 +127,18 @@ export function repositoryId(repoRoot) {
   return `repo-${shortHash(fs.realpathSync(repoRoot), 20)}`;
 }
 
+export function linkOrCopy(source, destination, { skipExisting = false } = {}) {
+  if (skipExisting && fs.existsSync(destination)) return;
+  try { fs.linkSync(source, destination); }
+  catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_FICLONE);
+  }
+}
+
 export function scanRepository(repoRoot, { maxFileBytes = 5 * 1024 * 1024, ignores = DEFAULT_IGNORES, retainSource = true, excludedRoots = [] } = {}) {
   const root = fs.realpathSync(repoRoot);
+  const excluded = new Set(excludedRoots.map((item) => { try { return fs.realpathSync(item); } catch { return path.resolve(item); } }));
   const files = [];
   const skipped = [];
   function walk(directory) {
@@ -137,7 +147,7 @@ export function scanRepository(repoRoot, { maxFileBytes = 5 * 1024 * 1024, ignor
     for (const entry of entries) {
       const absolute = path.join(directory, entry.name);
       const relative = path.relative(root, absolute).split(path.sep).join('/');
-      if (excludedRoots.some((excluded) => absolute === path.resolve(excluded)) || ignores.has(entry.name) || entry.name.startsWith('.codeindex-')) {
+      if (excluded.has(absolute) || ignores.has(entry.name) || entry.name.startsWith('.codeindex-')) {
         skipped.push({ path: relative, reason: 'ignored' });
         continue;
       }
@@ -165,9 +175,9 @@ export function scanRepository(repoRoot, { maxFileBytes = 5 * 1024 * 1024, ignor
 }
 
 export function routeTerms(text) {
-  return [...new Set(String(text || '').toLowerCase().split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).flatMap((token) => {
-    const camel = token.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/\s+/);
-    return [token, ...camel];
+  return [...new Set(String(text || '').split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).flatMap((token) => {
+    const camel = token.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/\s+/);
+    return [token.toLowerCase(), ...camel];
   }))];
 }
 

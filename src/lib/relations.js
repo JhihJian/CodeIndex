@@ -109,8 +109,8 @@ export function attachRelations(index, options = {}) {
     }
     return unique(findSymbols({ name, kinds, qualifiedSuffix, languages, limit: 2 }, queryContext));
   }
-  function resolved(raw, queryContext = null) {
-    const source = index.getSymbol(raw.source_id);
+  function resolved(raw, queryContext = null, knownSource = null) {
+    const source = knownSource || index.getSymbol(raw.source_id);
     const target = source && targetFor(raw, source, queryContext);
     return { ...raw, target_id: target?.symbolId || null,
       status: target ? 'resolved' : 'unresolved', confidence: target ? 0.8 : 0, origin: 'parser' };
@@ -181,7 +181,7 @@ export function attachRelations(index, options = {}) {
     const relationStarted = performance.now();
     const source = index.getSymbol(id);
     if (!source) return [];
-    const stored = index.getRawRelationsForSource(id, types).map((row) => resolved(row, queryContext));
+    const stored = index.getRawRelationsForSource(id, types).map((row) => resolved(row, queryContext, source));
     const relationRows = nativeOutgoing(source, types, queryContext);
     const rows = limited([...stored, ...relationRows]);
     if (queryContext?.queryStats) {
@@ -193,6 +193,13 @@ export function attachRelations(index, options = {}) {
     return rows;
   };
   index.getRelationsForTarget = (id, types = ['calls'], queryContext = null) => {
+    const relationKey = `target:${queryContext?.snapshotId || index.manifest.snapshotId}:${id}:${types.join(',')}`;
+    if (queryContext?.relationResults?.has(relationKey)) {
+      const cached = queryContext.relationResults.get(relationKey);
+      for (const notice of cached.notices) notices.push(notice);
+      return cached.rows;
+    }
+    const beforeNotices = notices.length;
     const target = index.getSymbol(id);
     if (!target) return [];
     const modulePaths = [target.path, target.path.replace(/\.[^/.]+$/, ''), target.path.replace(/\/(?:__init__\.py|index\.[jt]s)$/, ''), target.path.replace(/^include\//, '')];
@@ -201,7 +208,9 @@ export function attachRelations(index, options = {}) {
       : index.getRawRelationsForTargetLeaf(target.name, types);
     if (raw.length >= 4097) notices.push('SQL 关系候选超过 4096 条，当前结果可能不完整。');
     const stored = raw.map((row) => resolved(row, queryContext)).filter((row) => row.target_id === target.symbolId);
-    return limited([...stored, ...nativeIncoming(target, types, queryContext)]);
+    const rows = limited([...stored, ...nativeIncoming(target, types, queryContext)]);
+    queryContext?.relationResults?.set(relationKey, { rows, notices: notices.slice(beforeNotices) });
+    return rows;
   };
   index.getRelationsForSymbols = (ids) => limited(ids.flatMap((id) => [
     ...index.getRelationsForSource(id, ['calls', 'references', 'imports', 'includes', 'inherits', 'implements']),

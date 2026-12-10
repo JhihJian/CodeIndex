@@ -15,7 +15,7 @@ function baseline(repoRoot, query, files) {
   const terms = query.split(/[^\p{L}\p{N}_$]+/u).filter((term) => term.length > 2).slice(0, 6);
   const pattern = terms.join('|') || query;
   const started = performance.now();
-  const result = spawnSync('rg', ['-n', '-i', '--no-heading', '--color', 'never', '--glob', '!node_modules', '--glob', '!.git', pattern, repoRoot], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 });
+  const result = spawnSync('rg', ['-n', '-i', '--no-heading', '--color', 'never', '--glob', '!node_modules', '--glob', '!.git', '--', pattern, repoRoot], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 });
   const elapsedMs = performance.now() - started;
   const lines = (result.stdout || '').split('\n').filter(Boolean);
   const matchedPaths = new Set(lines.map((line) => line.split(':', 1)[0].replace(`${repoRoot}/`, '')));
@@ -25,7 +25,7 @@ function baseline(repoRoot, query, files) {
 
 function expectedHit(result, question) {
   const paths = result.evidence.map((item) => item.path);
-  const names = result.evidence.map((item) => item.symbol);
+  const names = result.evidence.map((item) => item.symbol).filter(Boolean);
   return (question.expectedPaths || []).some((expected) => paths.some((actual) => actual === expected || actual.includes(expected))) || (question.expectedSymbols || []).some((expected) => names.some((actual) => actual === expected || actual.endsWith(`.${expected}`) || actual.includes(expected)));
 }
 
@@ -65,7 +65,7 @@ export async function runBenchmark({ repoRoot, storeRoot, questionFile, outputFi
         codeIndexContextBytes: codeBytes, baselineMatchedBytes: baselineBytes, fullRepositoryBytes: totalSourceBytes * rows.length,
         contextReductionVsFullRepository: codeBytes ? (totalSourceBytes * rows.length) / codeBytes : null,
         contextReductionVsMatchedFiles: codeBytes ? baselineBytes / codeBytes : null,
-        queryWorkReductionVsFullRepository: totalSourceBytes ? (totalSourceBytes * rows.length) / codeBytes : null,
+        queryWorkReductionVsFullRepository: codeBytes ? (totalSourceBytes * rows.length) / codeBytes : null,
         queryLatencySpeedupVsRg: percentile(rows.map((row) => row.baselineMs), 0.5) / Math.max(0.001, percentile(rows.map((row) => row.codeIndexMs), 0.5)),
       },
       gate: {

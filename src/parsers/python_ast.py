@@ -114,7 +114,7 @@ class Extractor(ast.NodeVisitor):
     def symbol(self, node, name, kind, declaration, doc=None):
         parent_key, parent_qualified, _ = self.scope
         qualified = f'{parent_qualified}.{name}'
-        key = f'symbol:{self.path}:{qualified}:{node.lineno}'
+        key = f'symbol:{self.path}:{qualified}:{node.lineno}:{node.col_offset}'
         self.symbols.append({'key': key, 'parentKey': parent_key, 'kind': kind,
                              'name': name, 'qualifiedName': qualified, 'signature': declaration,
                              'span': self.layout.span(node), 'doc': doc})

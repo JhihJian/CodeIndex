@@ -306,3 +306,10 @@ test('successive files release AST ownership within a 256 MiB worker', async () 
   });
   assert.deepEqual(messages, ['complete']);
 });
+
+test('empty-string literal property and method names keep non-empty fallback names', () => {
+  const source = 'class C { ""() {} }\nconst o = { "": () => {} };\ninterface I { "": string }\n';
+  const result = parseJavaScript({ path: 'empty-names.ts', source });
+  assert.equal(result.status, 'complete');
+  assert.ok(result.symbols.every((entry) => typeof entry.name === 'string' && entry.name.length > 0));
+});

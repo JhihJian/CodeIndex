@@ -80,7 +80,7 @@ export function parseJavaScript({ path, source }) {
   function declarationName(node, fallback) {
     if (!node.name) return fallback;
     if (ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name) || ts.isStringLiteralLike(node.name)
-      || ts.isNumericLiteral(node.name)) return node.name.text;
+      || ts.isNumericLiteral(node.name)) return node.name.text || fallback || anonymousName(node, 'symbol');
     return node.name.getText(tree);
   }
   function anonymousName(node, kind) {

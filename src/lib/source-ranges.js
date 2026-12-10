@@ -132,15 +132,8 @@ function resolveEntry(index, entry = {}, context) {
 function sourceFor(index, filePath, cache, context) {
   const key = context ? cacheKey(context, { mode: 'source', path: filePath }) : filePath;
   if (cache.has(key)) {
-    const cached = cache.get(key);
-    const currentFile = index.getFile(filePath);
-    if (!currentFile || currentFile.path !== filePath || currentFile.digest !== cached.file.digest
-      || currentFile.bytes !== Buffer.byteLength(cached.source, 'utf8')
-      || hashBytes(Buffer.from(cached.source, 'utf8')) !== currentFile.digest) {
-      throw new Error(`source-digest:${filePath}`);
-    }
     count(context, 'sourceCacheHits');
-    return cached;
+    return cache.get(key);
   }
   count(context, 'sourceCacheMisses');
   const file = index.getFile(filePath);

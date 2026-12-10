@@ -98,11 +98,13 @@ export async function parseEntriesBatched(entries, onResult, { pythonRuntime, si
     ? pythonJobContext(pythonRuntime || resolvePythonRuntime(), signal) : null;
   for (const batch of parserBatches(entries)) {
     signal?.throwIfAborted();
-    const records = batch[0].language === 'python' ? await parsePythonBatch(batch, python) : batch.map(entry => {
-      if (!SCRIPT_LANGUAGES.has(entry.language)) return { path: entry.path, status: 'unsupported', error: `unsupported-language:${entry.language}`, symbols: [], relations: [] };
-      return parseJavaScript({ ...entry, source: entry.source ?? fs.readFileSync(entry.absolute, 'utf8') });
-    });
-    for (const record of validateRecords(batch, records)) { signal?.throwIfAborted(); onResult(record); }
+    const records = batch[0].language === 'python'
+      ? await parsePythonBatch(batch, python)
+      : validateRecords(batch, batch.map(entry => {
+        if (!SCRIPT_LANGUAGES.has(entry.language)) return { path: entry.path, status: 'unsupported', error: `unsupported-language:${entry.language}`, symbols: [], relations: [] };
+        return parseJavaScript({ ...entry, source: entry.source ?? fs.readFileSync(entry.absolute, 'utf8') });
+      }));
+    for (const record of records) { signal?.throwIfAborted(); onResult(record); }
   }
 }
 

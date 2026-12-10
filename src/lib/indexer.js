@@ -8,7 +8,7 @@ import { parseEntriesParallel } from '../parsers/parallel.js';
 import { workerCount } from './build-jobs.js';
 import { gitContext } from './git.js';
 import { hashBytes, hashText, stableJson } from './hash.js';
-import { PARSER_VERSION, scanRepository, sourceLayout, spanFrom, iterateJsonl, readJson, repositoryId, writeJsonAtomic, writeJsonl } from './fs.js';
+import { PARSER_VERSION, linkOrCopy, scanRepository, sourceLayout, spanFrom, iterateJsonl, readJson, repositoryId, writeJsonAtomic, writeJsonl } from './fs.js';
 import { COMPACT_SCHEMA_VERSION, createCompactStore, openCompactStore } from './compact-store.js';
 import { resolveNativeTools, extractCTags, buildCscope } from './native-tools.js';
 import { attachRelations } from './relations.js';
@@ -62,15 +62,6 @@ function targetFields(relation, entry, paths) {
   }
   return { targetName: target, targetNormalized: target.replace(/^\.+/, '').replaceAll('::', '.'),
     targetLeaf: target.split(/::|\.|->/).at(-1), targetModulePath: modulePath.replace(/^\.\//, '') };
-}
-
-function copyBlob(source, destination) {
-  if (fs.existsSync(destination)) return;
-  try { fs.linkSync(source, destination); }
-  catch (error) {
-    if (error.code !== 'EXDEV') throw error;
-    fs.copyFileSync(source, destination, fs.constants.COPYFILE_FICLONE);
-  }
 }
 
 function* iterateTagShards(files) {
@@ -153,7 +144,7 @@ export async function indexRepository(repoRoot, storeRoot, {
       const priorBlob = compatible && path.join(previous.snapshotDir, 'source', entry.digest);
       const altered = changedPaths.has(entry.path);
       let content;
-      if (priorBlob && fs.existsSync(priorBlob)) copyBlob(priorBlob, blob);
+      if (priorBlob && fs.existsSync(priorBlob)) linkOrCopy(priorBlob, blob, { skipExisting: true });
       else {
         content = fs.readFileSync(entry.absolute);
         if (hashBytes(content) !== entry.digest) throw new Error(`source-changed:${entry.path}`);

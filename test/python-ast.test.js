@@ -274,3 +274,10 @@ module.main()
   assert.equal(child.status, 0, child.stderr);
   assert.deepEqual(JSON.parse(child.stdout), []);
 });
+
+test('same-line Python definitions with identical names produce distinct valid keys', () => {
+  const result = parse('type A = int; type A = str\n', 'same_line.py');
+  const keys = result.symbols.map((entry) => entry.key);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(result.symbols.filter((entry) => entry.name === 'A').length, 2);
+});

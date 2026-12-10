@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import { parseEntriesBatched, parsePythonBatch, parserBatches, pythonJobContext, validateRecords } from './index.js';
+import { parseEntriesBatched, parsePythonBatch, parserBatches, pythonJobContext } from './index.js';
 import { resolvePythonRuntime } from './python-runtime.js';
 
 class ParserWorker {
@@ -33,7 +33,7 @@ async function consumeBatches(entries, runners, consume, signal, controller) {
     for (const run of runners) {
       const next = iterator.next();
       if (next.done) break;
-      jobs.push(run(next.value).then(records => validateRecords(next.value, records)).catch(error => {
+      jobs.push(run(next.value).catch(error => {
         controller.abort(error); throw error;
       }));
     }
