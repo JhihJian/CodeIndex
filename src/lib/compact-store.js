@@ -56,7 +56,7 @@ function publicSymbolId(row) {
 }
 
 function qualifiedName(row) {
-  const separator = ['c', 'cpp'].includes(row.language) ? '::' : '.';
+  const separator = ['c', 'cpp', 'rust'].includes(row.language) ? '::' : row.language === 'php' ? '\\' : '.';
   return row.qualified_name ?? (row.scope ? `${row.scope}${separator}${row.name}` : row.name);
 }
 

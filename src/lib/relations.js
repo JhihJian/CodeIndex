@@ -5,7 +5,7 @@ import { resolveNativeTools, queryCscope } from './native-tools.js';
 const FUNCTIONS = ['function', 'async_function', 'method'];
 const TYPES = ['class', 'struct', 'interface', 'union', 'enum', 'typedef'];
 const isNative = (symbol) => ['c', 'cpp'].includes(symbol?.language);
-const normalize = (name) => String(name || '').replaceAll('::', '.').replace(/->/g, '.');
+const normalize = (name) => String(name || '').replaceAll('::', '.').replaceAll('\\', '.').replace(/->/g, '.');
 const leaf = (name) => normalize(name).split('.').at(-1);
 
 /** Relations stay queryable without materializing millions of native edges in SQLite. */
@@ -79,7 +79,7 @@ export function attachRelations(index, options = {}) {
       const modulePath = raw.target_module_path || raw.target_name;
       const paths = [modulePath];
       if (raw.type === 'includes') paths.push(`include/${modulePath}`);
-      else for (const extension of ['.py', '/__init__.py', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '/index.ts', '/index.js']) paths.push(modulePath + extension);
+      else for (const extension of ['.py', '/__init__.py', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '/index.ts', '/index.js', '.java', '.go', '.php', '.phtml', '.rs', '/mod.rs', '/lib.rs']) paths.push(modulePath + extension);
       for (const candidate of paths) {
         const file = index.getFile(candidate);
         if (file) return moduleFor(file);
@@ -92,7 +92,10 @@ export function attachRelations(index, options = {}) {
     const qualified = normalize(raw.target_normalized || raw.target_name);
     const namePrefix = qualified.slice(0, -(name.length + 1));
     const qualifiedSuffix = qualified.includes('.') && !/^(self|this|super)\./.test(qualified) ? qualified : undefined;
-    const languages = isNative(source) ? ['c', 'cpp'] : source?.language === 'python' ? ['python'] : ['javascript', 'typescript'];
+    const languages = isNative(source) ? ['c', 'cpp']
+      : source?.language === 'python' ? ['python']
+      : ['javascript', 'typescript'].includes(source?.language) ? ['javascript', 'typescript']
+      : source?.language ? [source.language] : ['javascript', 'typescript'];
     const sameFile = findSymbols({ name, path: source?.path, kinds, qualifiedSuffix, languages, limit: 64 }, queryContext);
     if (!qualifiedSuffix && source?.scope) {
       const sameScope = sameFile.filter((symbol) => symbol.scope === source.scope || symbol.scope === source.qualifiedName);
@@ -101,7 +104,7 @@ export function attachRelations(index, options = {}) {
     if (sameFile.length) return unique(sameFile);
     if (qualifiedSuffix && source && !isNative(source)) {
       for (const base of [namePrefix.replaceAll('.', '/'), path.posix.join(path.posix.dirname(source.path), namePrefix.replaceAll('.', '/'))]) {
-        for (const extension of ['.py', '.js', '.ts', '/__init__.py']) {
+        for (const extension of ['.py', '.js', '.ts', '/__init__.py', '.java', '.go', '.php', '.rs', '/mod.rs']) {
           const matching = findSymbols({ name, path: base + extension, kinds, languages, limit: 2 }, queryContext);
           if (matching.length) return unique(matching);
         }
@@ -202,7 +205,7 @@ export function attachRelations(index, options = {}) {
     const beforeNotices = notices.length;
     const target = index.getSymbol(id);
     if (!target) return [];
-    const modulePaths = [target.path, target.path.replace(/\.[^/.]+$/, ''), target.path.replace(/\/(?:__init__\.py|index\.[jt]s)$/, ''), target.path.replace(/^include\//, '')];
+    const modulePaths = [target.path, target.path.replace(/\.[^/.]+$/, ''), target.path.replace(/\/(?:__init__\.py|index\.[jt]s|mod\.rs|lib\.rs)$/, ''), target.path.replace(/^include\//, '')];
     const raw = target.kind === 'module'
       ? index.getRawRelationsForModule(modulePaths, types)
       : index.getRawRelationsForTargetLeaf(target.name, types);

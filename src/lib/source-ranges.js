@@ -49,7 +49,7 @@ function normalizedPath(value) {
 }
 
 function normalizedName(value) {
-  return String(value || '').replaceAll('::', '.');
+  return String(value || '').replaceAll('::', '.').replaceAll('\\', '.');
 }
 
 function relationSort(a, b) {

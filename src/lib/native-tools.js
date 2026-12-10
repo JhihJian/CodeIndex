@@ -12,6 +12,7 @@ const CSCOPE_PATH_LIMIT = 248;
 const CSCOPE_SAFE_PATH_LENGTH = CSCOPE_PATH_LIMIT - 32;
 const MODES = { references: 0, callees: 2, callers: 3, includes: 8 };
 const C_EXTENSIONS = /\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|c\+\+|h\+\+|inl|ipp|tcc)$/i;
+const CTAGS_EXTENSIONS = /\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|c\+\+|h\+\+|inl|ipp|tcc|java|go|php|phtml|php5|php8|rs)$/i;
 
 function positiveSetting(name, fallback) {
   const value = process.env[name] === undefined ? fallback : Number(process.env[name]);
@@ -109,9 +110,9 @@ function validateRelative(file) {
   return file;
 }
 
-function snapshotFiles(treeRoot, paths) {
+function snapshotFiles(treeRoot, paths, extensionPattern = C_EXTENSIONS) {
   const root = fs.realpathSync(treeRoot);
-  const files = [...new Set(paths)].map(validateRelative).filter((file) => C_EXTENSIONS.test(file));
+  const files = [...new Set(paths)].map(validateRelative).filter((file) => extensionPattern.test(file));
   for (const file of files) {
     const absolute = path.join(root, file);
     if (!inside(root, fs.realpathSync(absolute)) || !fs.statSync(absolute).isFile()) {
@@ -130,9 +131,9 @@ function warnings(stderr) {
  * scratch-only C probe become failedFiles; all other failures reject the build.
  * A single deadline and retry budget cover every batch, split and health probe.
  */
-export async function extractCTags({ treeRoot, paths, outputPath, tools, workers = 1, signal }) {
+export async function extractCTags({ treeRoot, paths, outputPath, tools, workers = 1, signal, languages = ['C', 'C++'] }) {
   const deadline = performance.now() + positiveSetting('CODEINDEX_NATIVE_TIMEOUT_MS', 180000);
-  const { root, files } = snapshotFiles(treeRoot, paths);
+  const { root, files } = snapshotFiles(treeRoot, paths, CTAGS_EXTENSIONS);
   outputPath = path.resolve(outputPath);
   if (inside(root, outputPath)) throw new Error('Ctags output must be outside the read-only snapshot tree');
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -157,7 +158,8 @@ export async function extractCTags({ treeRoot, paths, outputPath, tools, workers
     if (milliseconds <= 0) throw Object.assign(new Error('Ctags total time budget exhausted'), { kind: 'timeout' });
     return milliseconds;
   };
-  const invoke = async (inputs, cwd, retry = false) => {
+  const ctagsLanguages = [...new Set(languages)].join(',') || 'C,C++';
+  const invoke = async (inputs, cwd, retry = false, overrideLanguages = null) => {
     remaining();
     if (retry && ++retries > 128) throw new Error('Ctags isolation retry limit exceeded (128 extra attempts)');
     const id = attempt++;
@@ -166,7 +168,7 @@ export async function extractCTags({ treeRoot, paths, outputPath, tools, workers
     fs.writeFileSync(list, inputs.map((file) => file.startsWith('-') ? `./${file}` : file).join('\n') + '\n', 'utf8');
     try {
       const response = await runProcess(tools.ctags.path, [
-        '--options=NONE', '--output-format=json', '--languages=C,C++', '--sort=no',
+        '--options=NONE', '--output-format=json', `--languages=${overrideLanguages || ctagsLanguages}`, '--sort=no',
         '--fields=+neKStiaZ', '--fields=-P', '--extras=-p', '--kinds-C=+p', '--kinds-C++=+p',
         '-L', list, '-f', output,
       ], { cwd, signal: controller.signal, env: nativeEnv(), timeout: remaining(), maxBuffer });
@@ -185,7 +187,7 @@ export async function extractCTags({ treeRoot, paths, outputPath, tools, workers
     healthProbe ??= (async () => {
       const name = 'codeindex_ctags_probe';
       fs.writeFileSync(path.join(scratch, 'probe.c'), `int ${name}(void) { return 0; }\n`, 'utf8');
-      const result = await invoke(['probe.c'], scratch, true);
+      const result = await invoke(['probe.c'], scratch, true, 'C');
       const tags = fs.readFileSync(result.output, 'utf8').split('\n').filter((line) => line.trim()).map(JSON.parse);
       if (!tags.some((tag) => tag._type === 'tag' && tag.name === name && tag.kind === 'function')) {
         throw new Error('Ctags health probe did not emit the known C function');

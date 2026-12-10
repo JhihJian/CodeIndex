@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { resolvePythonRuntime } from '../parsers/python-runtime.js';
 import { cIncludes } from '../parsers/c-includes.js';
+import { extractMultilangCalls, extractMultilangImports, extractStringImports, normalizeCtagsKind, resolveBraceEndLine, sanitizeSource } from '../parsers/ctags-multilang.js';
 import { parseEntriesParallel } from '../parsers/parallel.js';
 import { workerCount } from './build-jobs.js';
 import { gitContext } from './git.js';
@@ -14,7 +15,9 @@ import { resolveNativeTools, extractCTags, buildCscope } from './native-tools.js
 import { attachRelations } from './relations.js';
 
 const INDEX_SCHEMA = 'codeindex-index-0.4.0';
-const SUPPORTED = new Set(['c', 'cpp', 'python', 'javascript', 'typescript']);
+const SUPPORTED = new Set(['c', 'cpp', 'python', 'javascript', 'typescript', 'java', 'go', 'php', 'rust']);
+const CTAGS_LANG_NAMES = { c: 'C', cpp: 'C++', java: 'Java', go: 'Go', php: 'PHP', rust: 'Rust' };
+const ctagsLanguage = (language) => Object.hasOwn(CTAGS_LANG_NAMES, language);
 const nativeLanguage = (language) => language === 'c' || language === 'cpp';
 const moduleName = (file) => file.replace(/\.[^.]+$/, '').replaceAll('/', '.').replace(/\.__init__$/, '');
 
@@ -58,10 +61,17 @@ function targetFields(relation, entry, paths) {
         for (let level = 1; level < relation.importLevel; level++) base = path.posix.dirname(base);
         modulePath = path.posix.join(base, (relation.importModule || relation.importName || '').replaceAll('.', '/'));
       } else modulePath = (relation.importModule || target).replaceAll('.', '/');
+    } else if (entry.language === 'java') {
+      modulePath = target.replace(/\.\*$/, '').replaceAll('.', '/');
+    } else if (entry.language === 'php') {
+      modulePath = target.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(entry.path), target)) : target.replaceAll('\\', '/');
+    } else if (entry.language === 'rust') {
+      const bare = target.replace(/^crate::/, '');
+      modulePath = bare.includes('::') ? bare.replaceAll('::', '/') : path.posix.normalize(path.posix.join(path.posix.dirname(entry.path), bare));
     } else modulePath = target.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(entry.path), target)) : target;
   }
-  return { targetName: target, targetNormalized: target.replace(/^\.+/, '').replaceAll('::', '.'),
-    targetLeaf: target.split(/::|\.|->/).at(-1), targetModulePath: modulePath.replace(/^\.\//, '') };
+  return { targetName: target, targetNormalized: target.replace(/^\.+/, '').replaceAll('::', '.').replaceAll('\\', '.'),
+    targetLeaf: target.split(/::|\.|->|\\/).at(-1), targetModulePath: modulePath.replace(/^\.\//, '') };
 }
 
 function* iterateTagShards(files) {
@@ -105,7 +115,8 @@ export async function indexRepository(repoRoot, storeRoot, {
   const scan = scanRepository(repo, { maxFileBytes, retainSource: false, excludedRoots: [store] });
   const entries = scan.files;
   const cFiles = entries.filter((entry) => nativeLanguage(entry.language));
-  tools = resolveNativeTools({ ctags, cscope, needsCtags: cFiles.length > 0, needsCscope: cFiles.length > 0 });
+  const ctagsFiles = entries.filter((entry) => ctagsLanguage(entry.language));
+  tools = resolveNativeTools({ ctags, cscope, needsCtags: ctagsFiles.length > 0, needsCscope: cFiles.length > 0 });
   pythonRuntime = entries.some(entry => entry.language === 'python') ? (pythonRuntime || resolvePythonRuntime(python)) : null;
   config = { ...baseConfig, tools: toolVersions(tools), python: pythonRuntime };
   compatible = artifactsPresent(previous) && stableJson(previous.manifest.buildConfig) === stableJson(config);
@@ -172,6 +183,14 @@ export async function indexRepository(repoRoot, storeRoot, {
           session.insertRelation({ fileId, sourceId: moduleId, type: 'includes',
             ...targetFields({ type: 'includes', targetName: match.path }, entry, paths), startLine: line, endLine: line });
         }
+      } else if (ctagsLanguage(entry.language)) {
+        const source = content.toString('utf8');
+        const sanitized = sanitizeSource(source, entry.language);
+        const imports = [...extractMultilangImports(sanitized, entry.language), ...extractStringImports(source, entry.language)];
+        for (const imp of imports) {
+          session.insertRelation({ fileId, sourceId: moduleId, type: 'imports',
+            ...targetFields(imp, entry, paths), startLine: imp.line, endLine: imp.line });
+        }
       }
     }
     session.commit();
@@ -184,30 +203,55 @@ export async function indexRepository(repoRoot, storeRoot, {
       controller.abort(error);
       return { error };
     });
-    const changedNative = changed.filter((entry) => nativeLanguage(entry.language));
+    const changedNative = changed.filter((entry) => ctagsLanguage(entry.language));
     const diagnostics = [];
     if (changedNative.length) {
       const tagsFile = path.join(temporary, 'tags.jsonl');
-      const extracted = await extractCTags({ treeRoot: tree, paths: changedNative.map((entry) => entry.path), outputPath: tagsFile, tools, workers, signal: controller.signal });
+      const languages = [...new Set(changedNative.map((entry) => CTAGS_LANG_NAMES[entry.language]))];
+      const extracted = await extractCTags({ treeRoot: tree, paths: changedNative.map((entry) => entry.path), outputPath: tagsFile, tools, workers, signal: controller.signal, languages });
       diagnostics.push(...extracted.warnings);
       session.begin();
       const failedStatus = session.db.prepare('UPDATE files SET parse_status=?,parse_error=? WHERE path=?');
       for (const failure of extracted.failedFiles) failedStatus.run('partial', `ctags-parser-crash:${failure.signal}`, failure.path);
       let currentPath;
       let seen = new Set();
+      let currentMultilang = null;
+      const flushMultilangCalls = () => {
+        if (!currentMultilang) return;
+        for (const call of extractMultilangCalls(currentMultilang.sanitizedLines, currentMultilang.symbols)) {
+          session.insertRelation({ fileId: currentMultilang.info.fileId, sourceId: call.sourceId, type: 'calls',
+            ...targetFields({ type: 'calls', targetName: call.targetName }, currentMultilang.info.entry, paths),
+            startLine: call.line, endLine: call.line });
+        }
+        currentMultilang = null;
+      };
       for (const tag of iterateTagShards(extracted.outputPaths)) {
         if (tag._type !== 'tag') continue;
         const filePath = path.posix.normalize(tag.path);
         const info = fileInfo.get(filePath);
         if (!info || !Number.isInteger(tag.line) || tag.line < 1 || tag.line > info.lineCount) throw new Error(`invalid-native-symbol:${filePath}:${tag.line}`);
-        if (currentPath !== filePath) { currentPath = filePath; seen = new Set(); }
-        const kind = tag.kind === 'prototype' ? 'function_declaration' : tag.kind === 'member' ? 'field' : tag.kind;
+        if (currentPath !== filePath) {
+          flushMultilangCalls();
+          currentPath = filePath;
+          seen = new Set();
+          if (!nativeLanguage(info.entry.language)) {
+            const rawSource = fs.readFileSync(path.join(tree, filePath), 'utf8');
+            const sanitizedLines = sanitizeSource(rawSource, info.entry.language).split('\n');
+            currentMultilang = { info, sanitizedLines, symbols: [] };
+          }
+        }
+        const kind = normalizeCtagsKind(info.entry.language, tag.kind, tag.scopeKind);
         const scope = tag.scope || '';
         const identity = JSON.stringify([tag.name, kind, scope, tag.line]);
         if (seen.has(identity)) continue;
         seen.add(identity);
+        let endLine = Math.max(tag.line, Math.min(tag.end || tag.line, info.lineCount));
+        if (currentMultilang && !tag.end) {
+          endLine = Math.max(tag.line, Math.min(resolveBraceEndLine(currentMultilang.sanitizedLines, tag.line, kind), info.lineCount));
+        }
         const id = session.insertSymbol({ fileId: info.fileId, kind, name: tag.name, scope,
-          signature: tag.signature || null, startLine: tag.line, endLine: Math.max(tag.line, Math.min(tag.end || tag.line, info.lineCount)) });
+          signature: tag.signature || null, startLine: tag.line, endLine });
+        currentMultilang?.symbols.push({ id, name: tag.name, kind, startLine: tag.line, endLine });
         if (tag.inherits) {
           for (const base of String(tag.inherits).split(',')) {
             const name = base.trim().replace(/^(?:(?:public|protected|private|virtual)\s+)+/, '');
@@ -216,6 +260,7 @@ export async function indexRepository(repoRoot, storeRoot, {
           }
         }
       }
+      flushMultilangCalls();
       session.commit();
     }
     progress('native-symbols');

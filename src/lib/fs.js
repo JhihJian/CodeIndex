@@ -3,7 +3,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { hashBytes, hashText, shortHash } from './hash.js';
 
-export const PARSER_VERSION = 'codeindex-parser-0.4.1';
+export const PARSER_VERSION = 'codeindex-parser-0.4.2';
 export const DEFAULT_IGNORES = new Set([
   '.git', '.hg', '.svn', 'node_modules', '.venv', 'venv', '__pycache__',
   'dist', 'build', 'coverage', '.next', '.turbo', '.cache', 'target',
@@ -17,6 +17,7 @@ const EXTENSIONS = new Map([
   ['.js', 'javascript'], ['.jsx', 'javascript'], ['.mjs', 'javascript'], ['.cjs', 'javascript'],
   ['.ts', 'typescript'], ['.tsx', 'typescript'], ['.mts', 'typescript'], ['.cts', 'typescript'],
   ['.java', 'java'], ['.go', 'go'], ['.rs', 'rust'], ['.rb', 'ruby'],
+  ['.php', 'php'], ['.phtml', 'php'], ['.php5', 'php'], ['.php8', 'php'],
   ['.md', 'markdown'], ['.json', 'json'], ['.yaml', 'yaml'], ['.yml', 'yaml'],
   ['.toml', 'toml'], ['.sh', 'shell'], ['.css', 'css'], ['.scss', 'scss'],
 ]);
