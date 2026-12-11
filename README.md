@@ -136,6 +136,7 @@ node bin/codeindex.js benchmark \
 
 - **运行契约与技术架构**：[原生索引运行说明](docs/native-index.md) — 快照格式、多语言解析、并行度、异步 API、`preflight`/`outline`/`slice` 与 `queryState` 治理契约、更新成本与回归测试入口。
 - **按需语义增强**：[Lazy Semantic Escalation 说明](docs/lazy-semantic-escalation.md) — JS/TS 快照绑定 `TypeChecker` 消歧、外部调用归类与性能优化实测。
+- **检索与拓扑索引设计**：[上下文排序与 `ursi-id` 拓扑索引设计](docs/context-ranking-and-topology.md) — 多词 BM25、双向图遍历、`ursi-id` 社区聚簇与 `rankContext` 融合公式。
 - **容器化部署与 Docker Compose 使用指南**：[Docker 部署指南](docs/docker.md) — 基础镜像选型、Docker Compose 快速上手、卷挂载与资源限制说明。
 - **Agent 集成指南**：[CodeIndex Skill](skills/codeindex/SKILL.md) — 面向代码助手的索引准备、形态预检、查询原语与证据核验规范。
 - **基准与实验索引**：[基准结果总览](benchmarks/README.md) — 汇总全部版本基准报告、工具横评及可复现实验运行器。
