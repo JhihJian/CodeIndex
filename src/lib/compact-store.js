@@ -46,6 +46,23 @@ const RELATION_FROM = 'relations r JOIN files f ON f.id=r.file_id';
 
 function contentPhrase(query) { return `"${String(query).replaceAll('"', '""')}"`; }
 
+function selectSearchTerms(query, maxTerms = 128) {
+  const raw = [...new Set(String(query).split(/[^\p{L}\p{N}_$]+/u).filter((t) => t.length >= 2))];
+  if (raw.length <= maxTerms) return raw;
+  const headCount = Math.floor(maxTerms / 2);
+  const head = raw.slice(0, headCount);
+  const tail = raw.slice(headCount)
+    .map((term, idx) => ({
+      term,
+      idx,
+      priority: (/[A-Z_]/.test(term) ? 4 : 0) + Math.min(term.length, 24),
+    }))
+    .sort((a, b) => b.priority - a.priority || a.idx - b.idx)
+    .slice(0, maxTerms - headCount)
+    .map((x) => x.term);
+  return [...head, ...tail];
+}
+
 function publicFileId(filePath) {
   return `file:${createHash('sha256').update(filePath).digest('hex').slice(0, 24)}`;
 }
@@ -242,7 +259,7 @@ export function createCompactStore(snapshotDir, { previousDatabase = null } = {}
           ...positions(record)).lastInsertRowid);
       },
       deleteFile(filePath) { return fileDelete.run(filePath).changes; },
-      finalize() {
+      finalize({ coChanges = [] } = {}) {
         if (finalized) return;
         if (db.isTransaction) db.exec('COMMIT');
         db.exec('BEGIN');
@@ -257,7 +274,7 @@ export function createCompactStore(snapshotDir, { previousDatabase = null } = {}
           db.exec("INSERT INTO source_fts(source_fts) VALUES('integrity-check')");
           db.exec('CREATE TABLE IF NOT EXISTS file_topology(file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, ursi_id TEXT NOT NULL); DELETE FROM file_topology;');
           const insertTopo = db.prepare('INSERT INTO file_topology(file_id, ursi_id) VALUES (?, ?)');
-          for (const entry of buildFileTopology(db)) insertTopo.run(entry.fileId, entry.ursiId);
+          for (const entry of buildFileTopology(db, { coChanges })) insertTopo.run(entry.fileId, entry.ursiId);
           db.prepare("INSERT OR REPLACE INTO meta VALUES('finalized','1')").run();
           db.exec('COMMIT');
           finalized = true;
@@ -438,7 +455,7 @@ export function openCompactStore(snapshotDir, manifest = {}) {
     },
     searchNodes(query, limit = 24, { exactName = null } = {}) {
       limit = Math.max(0, Math.trunc(limit));
-      const terms = [...new Set(String(query).split(/[^\p{L}\p{N}_$]+/u).filter(Boolean))];
+      const terms = selectSearchTerms(query, 128);
       if (!terms.length || !limit) return [];
       const ftsQuery = terms.map((term) => `"${term.replaceAll('"', '""')}"*`).join(' OR ');
       const matches = new Map(search.all(ftsQuery, limit).map(row => [row.id, row]));
@@ -459,7 +476,7 @@ export function openCompactStore(snapshotDir, manifest = {}) {
     searchContent(query, limit = 12, { matchMode = 'phrase' } = {}) {
       if (!/[\p{L}\p{N}]/u.test(query) || limit <= 0) return [];
       if (matchMode === 'any' || matchMode === 'terms') {
-        const terms = [...new Set(String(query).split(/[^\p{L}\p{N}_$]+/u).filter(Boolean))].slice(0, 64);
+        const terms = selectSearchTerms(query, 128);
         if (!terms.length) return [];
         const ftsQuery = terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' OR ');
         return db.prepare(`SELECT f.public_id AS fileId,f.path,f.digest,bm25(source_fts) AS rank,-bm25(source_fts) AS score

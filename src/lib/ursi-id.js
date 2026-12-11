@@ -1,7 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const MAX_FTS_REF_FILES = 50_000;
-const MAX_FTS_REF_SYMBOLS = 2_000;
+const MAX_FTS_REF_SYMBOLS = 4_000;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 export function parseUrsiId(id) {
@@ -38,13 +39,15 @@ export function ursiNeighbors(usedIds, id, { spineWindow = 1 } = {}) {
     const parent = parsed.stem.slice(0, -1);
     if (usedIds.has(parent)) adjacents.push(parent);
     const lastCode = parsed.adj.charCodeAt(parsed.adj.length - 1);
-    if (lastCode > 65) {
-      const prevSib = `${parent}${String.fromCharCode(lastCode - 1)}`;
-      if (usedIds.has(prevSib)) adjacents.push(prevSib);
-    }
-    if (lastCode < 90) {
-      const nextSib = `${parent}${String.fromCharCode(lastCode + 1)}`;
-      if (usedIds.has(nextSib)) adjacents.push(nextSib);
+    for (let d = 1; d <= 2; d++) {
+      if (lastCode - d >= 65) {
+        const prevSib = `${parent}${String.fromCharCode(lastCode - d)}`;
+        if (usedIds.has(prevSib)) adjacents.push(prevSib);
+      }
+      if (lastCode + d <= 90) {
+        const nextSib = `${parent}${String.fromCharCode(lastCode + d)}`;
+        if (usedIds.has(nextSib)) adjacents.push(nextSib);
+      }
     }
   }
   for (let c = 65; c <= 90; c++) {
@@ -67,11 +70,77 @@ function canonicalSourceTestKey(filePath) {
 }
 
 /**
- * Compute deterministic ursi-id topological coordinates for all files in a finalized SQLite store.
- * Combines imports, calls/inheritance, rare cross-file symbol references (via source_fts), and
- * source/test pairing into a linearized D[A-Z]*[a-z]? space.
+ * Extract lightweight Git co-change pairs from recent non-merge commits.
  */
-export function buildFileTopology(db) {
+export function extractGitCoChanges(repoRoot, { maxCommits = 200, maxFilesPerCommit = 15, timeoutMs = 1500 } = {}) {
+  if (!repoRoot) return [];
+  try {
+    const res = spawnSync('git', [
+      '-C', repoRoot, 'log', `-n`, String(maxCommits),
+      '--no-merges', '--name-only', '--pretty=format:__CODEINDEX_COMMIT__',
+    ], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+    if (res.status !== 0 || !res.stdout) return [];
+    const commits = [];
+    let current = [];
+    for (const line of res.stdout.split(/\r?\n/u)) {
+      if (line === '__CODEINDEX_COMMIT__') {
+        if (current.length >= 2 && current.length <= maxFilesPerCommit) commits.push(current);
+        current = [];
+      } else if (line.trim()) {
+        current.push(line.trim());
+      }
+    }
+    if (current.length >= 2 && current.length <= maxFilesPerCommit) commits.push(current);
+    return commits;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Deterministic weighted Label Propagation community clustering (O(E) per pass).
+ */
+function clusterCommunities(allPaths, adj, passes = 6) {
+  const label = new Map(allPaths.map((p, idx) => [p, idx]));
+  for (let pass = 0; pass < passes; pass++) {
+    let changed = false;
+    for (const p of allPaths) {
+      const neighbors = adj.get(p);
+      if (!neighbors || !neighbors.size) continue;
+      const weights = new Map();
+      for (const [n, w] of neighbors) {
+        const l = label.get(n);
+        weights.set(l, (weights.get(l) || 0) + w);
+      }
+      let bestLabel = label.get(p);
+      let bestWeight = -1;
+      for (const [l, w] of weights) {
+        if (w > bestWeight || (w === bestWeight && l < bestLabel)) {
+          bestWeight = w;
+          bestLabel = l;
+        }
+      }
+      if (bestLabel !== label.get(p)) {
+        label.set(p, bestLabel);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const communities = new Map();
+  for (const p of allPaths) {
+    const l = label.get(p);
+    const list = communities.get(l) || [];
+    list.push(p);
+    communities.set(l, list);
+  }
+  return [...communities.values()];
+}
+
+/**
+ * Compute community-clustered ursi-id topological coordinates for all files in a finalized SQLite store.
+ */
+export function buildFileTopology(db, { coChanges = [] } = {}) {
   const fileRows = db.prepare('SELECT id, path FROM files ORDER BY path').all();
   if (!fileRows.length) return [];
 
@@ -153,17 +222,26 @@ export function buildFileTopology(db) {
     }
   }
 
-  // 4. Cross-file rare symbol references via source_fts (captures type/struct/constant refs across all languages).
+  // 4. Unbiased cross-file rare symbol references via fts5vocab (captures all core identifiers, 0 wasted queries).
   if (allPaths.length <= MAX_FTS_REF_FILES) {
-    const rareNames = [];
-    for (const [name, files] of symbolFiles) {
-      if (name.length >= 6 && files.size >= 1 && files.size <= 4 && IDENTIFIER.test(name)) {
-        rareNames.push(name);
+    const rareDocs = new Map();
+    try {
+      db.exec('CREATE VIRTUAL TABLE temp.codeindex_sv USING fts5vocab(main, source_fts, row);');
+      for (const row of db.prepare('SELECT term, doc FROM temp.codeindex_sv WHERE doc BETWEEN 2 AND 8 AND length(term)>=5').iterate()) {
+        rareDocs.set(row.term, row.doc);
       }
+      db.exec('DROP TABLE temp.codeindex_sv;');
+    } catch { /* ignore if fts5vocab unavailable */ }
+
+    const candidates = [];
+    for (const [name, files] of symbolFiles) {
+      if (files.size < 1 || files.size > 4 || !IDENTIFIER.test(name)) continue;
+      const docCount = rareDocs.get(name.toLowerCase());
+      if (docCount) candidates.push({ name, docCount });
     }
-    rareNames.sort((a, b) => b.length - a.length || a.localeCompare(b));
+    candidates.sort((a, b) => a.docCount - b.docCount || b.name.length - a.name.length || a.name.localeCompare(b.name));
     const ftsStmt = db.prepare('SELECT rowid FROM source_fts WHERE source_fts MATCH ? LIMIT 10');
-    for (const name of rareNames.slice(0, MAX_FTS_REF_SYMBOLS)) {
+    for (const { name } of candidates.slice(0, MAX_FTS_REF_SYMBOLS)) {
       let rows;
       try { rows = ftsStmt.all(`"${name}"`); } catch { continue; }
       if (rows.length < 2 || rows.length > 8) continue;
@@ -176,7 +254,16 @@ export function buildFileTopology(db) {
     }
   }
 
-  // 5. Rare shared symbol definitions + lightweight directory affinity.
+  // 5. Git co-change coupling (last 200 commits, weighted strongly with recency boost) + shared symbols + directory affinity.
+  for (let idx = 0; idx < coChanges.length; idx++) {
+    const present = coChanges[idx].filter((f) => adj.has(f));
+    if (present.length < 2) continue;
+    const recency = idx < 50 ? 1.2 : 1.0;
+    const w = (4.0 * recency) / Math.sqrt(present.length);
+    for (let i = 0; i < present.length; i++) {
+      for (let j = i + 1; j < present.length; j++) link(present[i], present[j], w);
+    }
+  }
   for (const files of symbolFiles.values()) {
     if (files.size >= 2 && files.size <= 6) {
       const arr = [...files].sort();
@@ -191,7 +278,19 @@ export function buildFileTopology(db) {
     }
   }
 
-  // 6. Heavy-edge spanning spine + [A-Z] branches + [a-z] congeners.
+  // 6. Community-clustered multi-level ursi-id assignment.
+  const totalWeight = (p) => {
+    let sum = 0;
+    for (const w of adj.get(p).values()) sum += w;
+    return sum;
+  };
+  const communities = clusterCommunities(allPaths, adj)
+    .map((members) => {
+      members.sort((a, b) => totalWeight(b) - totalWeight(a) || a.localeCompare(b));
+      return { members, score: members.reduce((acc, m) => acc + totalWeight(m), 0) };
+    })
+    .sort((a, b) => b.score - a.score || a.members[0].localeCompare(b.members[0]));
+
   const pathToUrsi = new Map();
   const usedIds = new Set();
   let nextRoot = 1;
@@ -221,36 +320,48 @@ export function buildFileTopology(db) {
     }
   };
 
-  const totalWeight = (p) => {
-    let sum = 0;
-    for (const w of adj.get(p).values()) sum += w;
-    return sum;
-  };
-  const seeds = [...allPaths].sort((a, b) => totalWeight(b) - totalWeight(a) || a.localeCompare(b));
+  for (const { members } of communities) {
+    const hub = members.find((m) => !pathToUrsi.has(m));
+    if (!hub) continue;
+    const hubId = allocRoot(hub);
+    assignCongenersOf(hub, hubId);
 
-  for (const seed of seeds) {
-    if (pathToUrsi.has(seed)) continue;
-    let current = seed;
-    let currentId = allocRoot(current);
-    assignCongenersOf(current, currentId);
-
-    while (true) {
-      const neighbors = [...adj.get(current).entries()]
-        .filter(([n]) => !pathToUrsi.has(n))
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-      if (!neighbors.length) break;
-      const [best, bestWeight] = neighbors[0];
-      if (bestWeight < 0.5) break;
-      const bestId = allocRoot(best);
-      assignCongenersOf(best, bestId);
-      for (const [sec, secW] of neighbors.slice(1, 5)) {
-        if (!pathToUrsi.has(sec) && secW >= 1.5) {
-          const bId = allocSuffix(currentId, sec, 65, 90);
-          if (bId) assignCongenersOf(sec, bId);
+    // Order remaining community members in O(E + V) by maintaining a frontier of linked candidates.
+    const remainingSet = new Set(members.filter((m) => !pathToUrsi.has(m)));
+    const bestLink = new Map();
+    const frontier = new Set();
+    const updateNeighbors = (placedFile) => {
+      for (const [n, w] of adj.get(placedFile) || []) {
+        if (!remainingSet.has(n)) continue;
+        frontier.add(n);
+        const cur = bestLink.get(n);
+        if (!cur || w > cur.w) bestLink.set(n, { w, anchor: placedFile });
+      }
+    };
+    updateNeighbors(hub);
+    let currentRootId = hubId;
+    while (remainingSet.size) {
+      let nextFile = null;
+      let bestW = -1;
+      for (const cand of frontier) {
+        const linkInfo = bestLink.get(cand);
+        const w = linkInfo ? linkInfo.w : 0;
+        if (w > bestW) {
+          bestW = w;
+          nextFile = cand;
         }
       }
-      current = best;
-      currentId = bestId;
+      if (!nextFile) nextFile = remainingSet.values().next().value;
+      remainingSet.delete(nextFile);
+      frontier.delete(nextFile);
+      if (pathToUrsi.has(nextFile)) continue;
+      let assigned = allocSuffix(currentRootId, nextFile, 65, 90);
+      if (!assigned) {
+        assigned = allocRoot(nextFile);
+        currentRootId = assigned;
+      }
+      updateNeighbors(nextFile);
+      assignCongenersOf(nextFile, assigned);
     }
   }
 

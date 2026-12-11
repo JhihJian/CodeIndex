@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { querySourceRanges } from './source-ranges.js';
 
 function addScore(scores, filePath, delta) {
@@ -5,11 +6,60 @@ function addScore(scores, filePath, delta) {
   scores.set(filePath, (scores.get(filePath) || 0) + delta);
 }
 
+function addEdge(graph, a, b, w) {
+  if (!a || !b || a === b || !Number.isFinite(w) || w <= 0) return;
+  let ma = graph.get(a);
+  if (!ma) { ma = new Map(); graph.set(a, ma); }
+  ma.set(b, (ma.get(b) || 0) + w);
+  let mb = graph.get(b);
+  if (!mb) { mb = new Map(); graph.set(b, mb); }
+  mb.set(a, (mb.get(a) || 0) + w);
+}
+
+function personalizedPageRank(graph, personalization, damping = 0.85, iterations = 20) {
+  const nodes = [...graph.keys()];
+  if (!nodes.length) return new Map();
+  let totalSeed = 0;
+  for (const node of nodes) totalSeed += Math.max(0, personalization.get(node) || 0);
+  const base = new Map();
+  for (const node of nodes) {
+    base.set(node, totalSeed > 0 ? Math.max(0, personalization.get(node) || 0) / totalSeed : 1 / nodes.length);
+  }
+  let ranks = new Map(base);
+  const outWeight = new Map();
+  for (const [node, neighbors] of graph) {
+    let sum = 0;
+    for (const w of neighbors.values()) sum += w;
+    outWeight.set(node, sum);
+  }
+  for (let iter = 0; iter < iterations; iter++) {
+    const next = new Map();
+    for (const node of nodes) next.set(node, (1 - damping) * base.get(node));
+    let dangling = 0;
+    for (const node of nodes) {
+      if ((outWeight.get(node) || 0) <= 0) dangling += ranks.get(node) || 0;
+    }
+    if (dangling > 0) {
+      for (const node of nodes) next.set(node, next.get(node) + damping * dangling * base.get(node));
+    }
+    for (const [node, neighbors] of graph) {
+      const total = outWeight.get(node) || 0;
+      if (total <= 0) continue;
+      const share = (damping * (ranks.get(node) || 0)) / total;
+      for (const [neighbor, w] of neighbors) {
+        next.set(neighbor, (next.get(neighbor) || 0) + share * w);
+      }
+    }
+    ranks = next;
+  }
+  return ranks;
+}
+
 /**
  * General-purpose repository context ranker combining:
  * 1. Multi-term SQLite FTS5 BM25 (symbols, paths, and full content)
  * 2. Bidirectional call/import graph traversal (`direction: 'both'`)
- * 3. O(1) ursi-id topological neighborhood expansion (`congeners` + `adjacents`)
+ * 3. Localized Subgraph Personalized PageRank + O(1) ursi-id neighborhood expansion
  */
 export function rankContext(index, {
   query = '',
@@ -25,13 +75,15 @@ export function rankContext(index, {
   const ftsScores = new Map();
   const graphScores = new Map();
   const ursiScores = new Map();
+  const subgraph = new Map();
 
-  // 1. Multi-term FTS5 BM25 over symbol/path metadata and source content.
-  if (query) {
-    for (const hit of index.searchNodes(query, 100)) {
+  // 1. Multi-term FTS5 BM25 (SQLite FTS5 already applies Okapi BM25 length normalization).
+  const queryStr = String(query || '');
+  if (queryStr) {
+    for (const hit of index.searchNodes(queryStr, 100)) {
       if (!exclude.has(hit.path)) addScore(ftsScores, hit.path, Math.max(0.01, hit.score || 0));
     }
-    for (const hit of index.searchContent(query, 100, { matchMode: 'any' })) {
+    for (const hit of index.searchContent(queryStr, 100, { matchMode: 'any' })) {
       if (!exclude.has(hit.path)) addScore(ftsScores, hit.path, Math.max(0.01, hit.score || 0));
     }
   }
@@ -47,9 +99,14 @@ export function rankContext(index, {
       : [];
     const picked = touched.length ? touched : syms.filter((s) => s.kind !== 'module').slice(0, 12);
     for (const s of picked) seeds.push({ path: p, sym: s });
+    const modStem = p.replace(/\.[^.]+$/, '');
+    for (const imp of index.getRawRelationsForModule([p, modStem, path.posix.dirname(p)], ['imports', 'includes'])) {
+      addEdge(subgraph, p, imp.path, 1.5);
+      if (!exclude.has(imp.path)) addScore(graphScores, imp.path, 1.0);
+    }
   }
-  if (query) {
-    for (const m of String(query).matchAll(/(?:^|[\s("'`])([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6})(?::\d+)?/gu)) {
+  if (queryStr) {
+    for (const m of queryStr.matchAll(/(?:^|[\s("'`])([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6})(?::\d+)?/gu)) {
       const tp = m[1].replace(/^\.\//, '');
       if (fileSet.has(tp)) {
         if (!exclude.has(tp)) addScore(graphScores, tp, 2.0);
@@ -58,7 +115,7 @@ export function rankContext(index, {
         }
       }
     }
-    for (const hit of index.searchNodes(query, 24)) {
+    for (const hit of index.searchNodes(queryStr, 24)) {
       if (hit.node_type === 'symbol') {
         for (const s of index.findSymbols({ path: hit.path, name: hit.name, limit: 4 })) {
           seeds.push({ path: s.path, sym: s });
@@ -78,12 +135,13 @@ export function rankContext(index, {
         semantic: semantic && ['javascript', 'typescript'].includes(sym.language),
       });
       for (const range of r.related_source_ranges) {
+        addEdge(subgraph, seedPath, range.path, 1.5);
         if (!exclude.has(range.path)) addScore(graphScores, range.path, 1.0);
       }
     } catch { /* ignore non-unique or non-callable entry */ }
   }
 
-  // 3. O(1) ursi-id topological neighborhood expansion from anchors + top primary hits.
+  // 3. O(1) ursi-id neighborhood expansion + localized subgraph Personalized PageRank.
   const maxFts = Math.max(...ftsScores.values(), 1e-9);
   const maxGraph = Math.max(...graphScores.values(), 1e-9);
   const primarySeeds = allFiles
@@ -97,28 +155,51 @@ export function rankContext(index, {
     .slice(0, 8);
 
   const ursiAnchors = [
-    ...anchorFiles.map((file) => ({ file, w: 1.0 })),
+    ...anchorFiles.filter((f) => fileSet.has(f)).map((file) => ({ file, w: 1.0 })),
     ...primarySeeds.map((x) => ({ file: x.file, w: x.score })),
   ];
   for (const { file, w } of ursiAnchors) {
+    if (!subgraph.has(file)) subgraph.set(file, new Map());
+    if (!exclude.has(file)) addScore(ursiScores, file, w * 0.5);
     const { congeners, adjacents } = index.getUrsiNeighbors(file, { hops: 2, spineWindow: 2 });
     for (const c of congeners) {
+      addEdge(subgraph, file, c.path, 2.0);
       if (!exclude.has(c.path)) addScore(ursiScores, c.path, w * 1.0);
     }
     for (const a of adjacents) {
+      addEdge(subgraph, file, a.path, a.hop === 1 ? 1.5 : 0.75);
       if (!exclude.has(a.path)) addScore(ursiScores, a.path, w * (a.hop === 1 ? 0.75 : 0.35));
     }
   }
 
-  // 4. Max-normalized multi-signal fusion.
+  const personalization = new Map();
+  for (const node of subgraph.keys()) {
+    const normSeed = ((ftsScores.get(node) || 0) / maxFts)
+      + ((graphScores.get(node) || 0) / maxGraph)
+      + (anchorFiles.includes(node) ? 1.0 : 0);
+    personalization.set(node, normSeed);
+  }
+  const pprScores = personalizedPageRank(subgraph, personalization, 0.85, 20);
+
   const maxUrsi = Math.max(...ursiScores.values(), 1e-9);
+  const maxPpr = Math.max(...pprScores.values(), 1e-9);
   const ranked = allFiles
     .filter((f) => !exclude.has(f))
     .map((f) => {
       const fts = (ftsScores.get(f) || 0) / maxFts;
       const graph = (graphScores.get(f) || 0) / maxGraph;
       const ursi = (ursiScores.get(f) || 0) / maxUrsi;
-      return { path: f, ursiId: index.getUrsiId(f), score: 0.45 * fts + 0.30 * graph + 0.25 * ursi, fts, graph, ursi };
+      const ppr = (pprScores.get(f) || 0) / maxPpr;
+      const diffusion = 0.5 * ursi + 0.5 * ppr;
+      return {
+        path: f,
+        ursiId: index.getUrsiId(f),
+        score: 0.55 * fts + 0.20 * graph + 0.25 * diffusion,
+        fts,
+        graph,
+        ursi,
+        ppr,
+      };
     })
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
 

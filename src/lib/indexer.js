@@ -11,6 +11,7 @@ import { gitContext } from './git.js';
 import { hashBytes, hashText, stableJson } from './hash.js';
 import { DEFAULT_IGNORES, PARSER_VERSION, linkOrCopy, scanRepository, sourceLayout, spanFrom, iterateJsonl, readJson, repositoryId, writeJsonAtomic, writeJsonl } from './fs.js';
 import { COMPACT_SCHEMA_VERSION, createCompactStore, openCompactStore } from './compact-store.js';
+import { extractGitCoChanges } from './ursi-id.js';
 import { resolveNativeTools, extractCTags, buildCscope } from './native-tools.js';
 import { attachRelations } from './relations.js';
 
@@ -380,7 +381,8 @@ export async function indexRepository(repoRoot, storeRoot, {
     session.commit();
     progress('parser-symbols');
     progress('relations');
-    session.finalize();
+    const coChanges = git.revision ? extractGitCoChanges(repoRoot) : [];
+    session.finalize({ coChanges });
     progress('indexes');
     const nativeResult = await nativeTask;
     if (nativeResult.error) throw nativeResult.error;
